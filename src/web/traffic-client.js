@@ -10,7 +10,6 @@ const TRAFFIC_ICONS = {
   bad: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="var(--surface)" stroke-width="1.8" stroke-linecap="round"/></svg>',
   low: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
   unknown: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  dot: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="currentColor"/></svg>',
 };
 const traffic = { period: '1h', node: 'root', all: false, data: {}, error: null, timer: null, quotaAt: 0 };
 
@@ -97,27 +96,23 @@ function trafficAlerts(data) {
 }
 
 function trafficNode(node, note) {
+  const tokens = (value) => node.ok && value == null ? '<span class="dim">not reported</span>' : fmtTokens(value);
   return '<button class="node' + (traffic.node === node.id ? ' sel' : '') + '" data-node="' + esc(node.id) + '" aria-pressed="' + (traffic.node === node.id) +
     '"><div class="node-top"><strong>' + esc(node.name) + '</strong>' + trafficBadge(node.state) + '</div><dl class="kv">' +
     '<dt>Success</dt><dd>' + fmtCount(node.ok) + '</dd><dt>Failed</dt><dd' + (node.failed ? ' class="f"' : '') + '>' + fmtCount(node.failed) + '</dd>' +
-    '<dt>Tokens in</dt><dd>' + (node.ok && node.tokensIn == null ? '<span class="dim">not reported</span>' : fmtTokens(node.tokensIn)) + '</dd>' +
-    '<dt>Tokens out</dt><dd>' + fmtTokens(node.tokensOut) + '</dd></dl>' + (note ? '<small>' + note + '</small>' : '') + '</button>';
+    '<dt>Tokens in</dt><dd>' + tokens(node.tokensIn) + '</dd><dt>Tokens out</dt><dd>' + tokens(node.tokensOut) + '</dd></dl>' + (note ? '<small>' + note + '</small>' : '') + '</button>';
 }
 
 function trafficLeaf(leaf, router) {
-  // An account whose failures were not recorded all along has no rate to judge.
-  const status = leaf.ok == null ? trafficBadge('unknown')
-    : leaf.state === 'unknown'
-      ? '<span class="st">' + (leaf.active ? TRAFFIC_ICONS.dot + 'Serving' : TRAFFIC_ICONS.low + 'Off now') + '</span>'
-      : trafficBadge(leaf.state);
-  const failed = leaf.failedSince && !leaf.failed ? '<span class="nr">not recorded</span>' : fmtCount(leaf.failed);
-  const cached = router && leaf.tokensIn ? ' <span class="dim">(' + fmtShare(leaf.cached / leaf.tokensIn) + ')</span>' : '';
+  const cached = router && leaf.tokensIn && leaf.cached != null ? ' <span class="dim">(' + fmtShare(leaf.cached / leaf.tokensIn) + ')</span>' : '';
   return '<button class="leaf' + (traffic.node === leaf.id ? ' sel' : '') + '" data-node="' + esc(leaf.id) + '" aria-pressed="' + (traffic.node === leaf.id) + '">' +
-    '<span class="nm">' + trafficLeafName(leaf) + '</span>' + status + '<span>' + fmtCount(leaf.ok) + '</span><span class="' + (leaf.failed ? 'f' : '') + '">' +
-    failed + '</span><span>' + (leaf.ok && leaf.tokensIn == null ? '<span class="dim">not reported</span>' : fmtTokens(leaf.tokensIn) + cached) + '</span></button>';
+    '<span class="nm">' + trafficLeafName(leaf, router) + '</span>' + trafficBadge(leaf.state) + '<span>' + fmtCount(leaf.ok) + '</span><span class="' + (leaf.failed ? 'f' : '') + '">' +
+    fmtCount(leaf.failed) + '</span><span>' + (leaf.ok && leaf.tokensIn == null ? '<span class="dim">not reported</span>' : fmtTokens(leaf.tokensIn) + cached) + '</span></button>';
 }
 
-const trafficLeafName = (leaf) => esc(leaf.name) + (leaf.listed ? leaf.active ? '' : ' <em>off</em>' : ' <em>removed</em>');
+// An e-mail alone does not tell a Claude account from a Codex one.
+const trafficOwner = (item) => item.name.toLowerCase().includes(item.provider.toLowerCase()) ? '' : item.provider;
+const trafficLeafName = (leaf, router) => esc(leaf.name) + (router && trafficOwner(leaf) ? ' <em>' + esc(trafficOwner(leaf)) + '</em>' : '') + (leaf.listed ? leaf.active ? '' : ' <em>off</em>' : ' <em>removed</em>');
 
 function trafficBranch(node, data, head) {
   const busy = node.leaves.filter((leaf) => leaf.ok == null || loadOf(leaf));
@@ -130,11 +125,13 @@ function trafficBranch(node, data, head) {
   // Requests missing from the Zerouter log show up here; 2% allows for rows still being written.
   const counted = node.leaves.reduce((total, leaf) => total + (leaf.ok || 0), 0);
   const more = node.ok != null && counted > node.ok * 1.02 && counted - node.ok >= 20;
-  const note = [reading, more ? 'Counted ' + fmtCount(counted) + ' successes itself' : '', node.unreached ? fmtCount(node.unreached) + ' failed before reaching an account' : ''].filter(Boolean).join('<br>');
+  const router = TRAFFIC_ROUTERS.includes(node.id);
+  const failedSince = node.leaves.find((leaf) => leaf.failedSince)?.failedSince;
+  const note = [reading, failedSince ? 'Failures per account counted since ' + recentTime(failedSince, data.now) : '', more ? 'Counted ' + fmtCount(counted) + ' successes itself' : '', node.unreached ? fmtCount(node.unreached) + ' failed before reaching an account' : ''].filter(Boolean).join('<br>');
   return '<div class="branch"><div>' + trafficNode(node, note) + '</div>' + (node.leaves.length ? '<div class="leaves">' +
     (head ? '<div class="leaf-head"><span>Account or provider</span><span>Status</span><span>Success</span><span>Failed</span><span>Tokens in (cached)</span></div>' : '') +
-    busy.map((leaf) => trafficLeaf(leaf, TRAFFIC_ROUTERS.includes(node.id))).join('') +
-    (idle.length ? '<div class="idle-line">No traffic: ' + idle.map((leaf) => '<button class="idle" data-node="' + esc(leaf.id) + '">' + trafficLeafName(leaf) + '</button>').join(' · ') + '</div>' : '') +
+    busy.map((leaf) => trafficLeaf(leaf, router)).join('') +
+    (idle.length ? '<div class="idle-line">No traffic: ' + idle.map((leaf) => '<button class="idle" data-node="' + esc(leaf.id) + '">' + trafficLeafName(leaf, router) + '</button>').join(' · ') + '</div>' : '') +
     '</div>' : '<div></div>') + '</div>';
 }
 
@@ -181,7 +178,7 @@ function trafficSelection(data) {
   for (const node of data.nodes) {
     if (node.id === traffic.node) return { item: node, title: node.name };
     const leaf = node.leaves?.find((entry) => entry.id === traffic.node);
-    if (leaf) return { item: leaf, title: leaf.name + ' in ' + node.name };
+    if (leaf) return { item: leaf, title: leaf.name + (TRAFFIC_ROUTERS.includes(node.id) && trafficOwner(leaf) ? ' (' + leaf.provider + ')' : '') + ' in ' + node.name };
   }
   traffic.node = 'root';
   return { item: data.nodes[0], title: data.nodes[0].name };
@@ -254,15 +251,14 @@ function trafficDetail(data) {
       (rated ? '<p class="ch-t">Failure rate <span>highest bar ' + esc(fmtShare(worst)) + '</span></p>' +
         trafficPlot({ label: 'Failure rate over time, highest bar ' + fmtShare(worst), values: bars.map((bar) => bar.rate), max: rateTop,
           format: (value) => Math.round(value * 1000) / 10 + '%', color: 'var(--bad)', height: 120, times }) : '') +
-      (item.failedSince ? '<p class="hint">Failures of this account are recorded since ' + trafficTime(item.failedSince, 'both') + '.</p>' : '');
+      (item.failedSince ? '<p class="hint">Failures of this account are counted since ' + trafficTime(item.failedSince, 'both') + '. Its status covers the time from then on.</p>' : '');
   }
   const models = data.models.filter((entry) => entry.node === item.id)
     .sort((a, b) => ((b.state === 'bad') - (a.state === 'bad')) || loadOf(b) - loadOf(a));
-  const unrated = Boolean(item.failedSince);
   const table = models.length ? '<div class="table-wrap"><table class="t"><thead><tr><th>Model</th><th class="r">Success</th><th class="r">Failed</th><th class="r">Avg time</th><th>Status</th></tr></thead><tbody>' +
     models.slice(0, traffic.all ? models.length : 8).map((entry) => '<tr><td><code>' + esc(entry.model) + '</code></td><td class="r">' + fmtCount(entry.ok) +
-      '</td><td class="r">' + fmtCount(unrated && !entry.failed ? null : entry.failed) + '</td><td class="r">' + (entry.avgMs == null ? noData : (entry.avgMs / 1000).toFixed(1) + ' s') +
-      '</td><td>' + trafficBadge(unrated ? 'unknown' : entry.state) + '</td></tr>').join('') + '</tbody></table></div>' +
+      '</td><td class="r">' + fmtCount(entry.failed) + '</td><td class="r">' + (entry.avgMs == null ? noData : (entry.avgMs / 1000).toFixed(1) + ' s') +
+      '</td><td>' + trafficBadge(entry.state) + '</td></tr>').join('') + '</tbody></table></div>' +
     (models.length > 8 ? '<div class="foot">' + (traffic.all ? models.length + ' models' : (models.length - 8) + ' more models') +
       ' <button id="traffic-all">' + (traffic.all ? 'Show fewer' : 'Show all') + '</button></div>' : '')
     : '<p class="empty">No model detail for this node.</p>';
@@ -277,20 +273,27 @@ function trafficQuota(account, name) {
   return '<span class="q"><i><u class="' + (value < 20 ? 'l' : value < 50 ? 'm' : '') + '" style="width:' + value + '%"></u></i>' + value + '%</span>';
 }
 
+const TRAFFIC_TOKEN_HEAD = ['Token In', 'Token Out', 'Cache Read', 'Cache Write', 'Uncached In', 'Reasoning', 'Total', 'Cache Rate'].map((name) => '<th class="r">' + name + '</th>').join('');
+function trafficTokens(item) {
+  const total = item.tokensIn == null ? null : item.tokensIn + item.tokensOut;
+  const rate = item.tokensIn && item.cached != null ? fmtShare(item.cached / item.tokensIn) : noData;
+  return [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite, item.uncached, item.reasoning].map((value) => '<td class="r">' + fmtTokens(value) + '</td>').join('') +
+    '<td class="r"><b>' + fmtTokens(total) + '</b></td><td class="r"><b>' + rate + '</b></td>';
+}
+
 function trafficLoad(data) {
   const most = Math.max(1, ...data.providers.map(loadOf));
-  const tokens = (item) => loadOf(item) && !item.tokensIn ? noData : fmtTokens(item.tokensIn);
   const providers = data.providers.map((item) => '<tr title="Through ' + esc(item.via.join(', ')) + '"><td><b>' + esc(item.name) + '</b></td><td class="barcell"><div class="bar" style="width:' +
-    (100 * loadOf(item) / most).toFixed(1) + '%"></div></td><td class="r">' + fmtCount(loadOf(item)) + '</td><td class="r">' + tokens(item) + '</td></tr>').join('');
-  const accounts = data.accounts.map((item) => '<tr><td><b>' + esc(item.name) + '</b><span class="row-sub">' + (item.active ? 'On' : 'Off') + ', through ' + esc(item.via.join(' and ')) +
-    '</span></td><td class="r">' + fmtCount(loadOf(item)) + '</td><td class="r">' + fmtCount(item.peak) + '</td><td class="r">' + tokens(item) + '</td><td class="r">' +
-    (item.tokensIn ? fmtShare(item.cached / item.tokensIn) : noData) + '</td><td class="r">' + trafficQuota(item, 'session') + '</td><td class="r">' + trafficQuota(item, 'weekly') + '</td></tr>').join('');
-  const panel = (title, text, head, rows, empty) => '<section class="panel"><div class="panel-head"><div><h2>' + title + '</h2><p>' + text + ', last ' + data.period + '.</p></div></div>' +
-    (rows ? '<div class="table-wrap"><table class="t"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="empty">' + empty + '</div>') + '</section>';
-  return '<div class="two">' +
-    panel('Load by provider', 'All tools combined', '<th>Provider</th><th class="barcell">Requests</th><th class="r"></th><th class="r">Tokens in</th>', providers, 'No traffic in this period.') +
-    panel('Load by account', 'All routers combined', '<th>Account</th><th class="r">Requests</th><th class="r">Peak / ' + data.peakUnit +
-      '</th><th class="r">Tokens in</th><th class="r">Cached</th><th class="r">5h quota left</th><th class="r">Week quota left</th>', accounts, 'No account has been reported yet.') + '</div>';
+    (100 * loadOf(item) / most).toFixed(1) + '%"></div></td><td class="r">' + fmtCount(loadOf(item)) + '</td>' + trafficTokens(item) + '</tr>').join('');
+  const accounts = data.accounts.map((item) => '<tr><td><b>' + esc(item.name) + '</b><span class="row-sub">' + (trafficOwner(item) ? esc(item.provider) + ', ' : '') +
+    (item.active ? 'on' : 'off') + ', through ' + esc(item.via.join(' and ')) + '</span></td><td class="r">' + fmtCount(loadOf(item)) + '</td><td class="r">' + fmtCount(item.peak) + '</td>' +
+    trafficTokens(item) + '<td class="r">' + trafficQuota(item, 'session') + '</td><td class="r">' + trafficQuota(item, 'weekly') + '</td></tr>').join('');
+  const panel = (title, text, head, rows, empty) => '<section class="panel"><div class="panel-head"><div><h2>' + title + '</h2><p>' + text + ', last ' + data.period +
+    '. Token In = Cache Read + Cache Write + Uncached In. Total = Token In + Token Out. Cache Rate = Cache Read / Token In. Reasoning is part of Token Out and counts only what was reported, so the real number can be higher.</p></div></div>' +
+    (rows ? '<div class="table-wrap"><table class="t load"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="empty">' + empty + '</div>') + '</section>';
+  return panel('Load by provider', 'All tools combined', '<th>Provider</th><th class="barcell">Requests</th><th class="r"></th>' + TRAFFIC_TOKEN_HEAD, providers, 'No traffic in this period.') +
+    panel('Load by account', 'All routers combined', '<th>Account</th><th class="r">Requests</th><th class="r">Peak / ' + data.peakUnit + '</th>' + TRAFFIC_TOKEN_HEAD +
+      '<th class="r">5h quota left</th><th class="r">Week quota left</th>', accounts, 'No account has been reported yet.');
 }
 
 // Redraws this page only, and keeps focus and scroll position.
