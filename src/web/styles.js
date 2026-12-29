@@ -1,3 +1,5 @@
+import { trafficStyles } from './traffic-styles.js';
+
 // Visual language is lifted from the 9Router dashboard: warm brand orange
 // (#E56A4A), neutral warm surfaces, a fixed left sidebar, card panels, and a
 // centered modal with traffic-light close controls. Light and dark palettes
@@ -359,4 +361,4 @@ tr:hover td{background:var(--bg-alt)}
   .policy-form-footer{align-items:flex-start;flex-direction:column}
   .policy-actions{display:grid;grid-template-columns:1fr;width:100%}
 }
-`;
+${trafficStyles}`;

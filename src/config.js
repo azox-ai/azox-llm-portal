@@ -14,6 +14,10 @@ function requiredInProduction(name, fallback) {
   return value;
 }
 
+function list(name) {
+  return (process.env[name] || '').split(',').map((item) => item.trim()).filter(Boolean);
+}
+
 export function loadConfig(overrides = {}) {
   const production = process.env.NODE_ENV === 'production';
   // Whether browsers reach the portal over TLS. This is NOT the same question
@@ -91,6 +95,15 @@ export function loadConfig(overrides = {}) {
         baseUrl: process.env.OMNIROUTE_URL || '',
         syncToken: process.env.OMNIROUTE_SYNC_TOKEN || '',
       },
+    },
+    // Traffic page. Each source is optional; without its setting it is skipped.
+    // 9Router and OmniRoute reuse the router settings above.
+    traffic: {
+      litellmUrl: process.env.TRAFFIC_LITELLM_URL || '',
+      gpustackLogDir: process.env.TRAFFIC_GPUSTACK_LOG_DIR || '',
+      vllmUrls: list('TRAFFIC_VLLM_URLS'),
+      names: Object.fromEntries(list('TRAFFIC_NAMES').map((item) => item.split('=').map((part) => part.trim()))
+        .filter(([host, name]) => host && name)),
     },
     ...overrides,
   };
