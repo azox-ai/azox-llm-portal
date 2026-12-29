@@ -103,13 +103,15 @@ function trafficAlerts(data) {
 }
 
 const tokenTotal = (item) => item.tokensIn == null ? null : item.tokensIn + item.tokensOut;
+const cacheRate = (item) => item.tokensIn > 0 && item.cached != null ? esc(fmtShare(item.cached / item.tokensIn)) : noData;
 function trafficNode(node, note) {
-  const tokens = (value) => node.ok && value == null ? '<span class="dim">not reported</span>' : fmtTokens(value);
+  const total = tokenTotal(node);
+  const tokens = node.ok && total == null ? '<span class="dim">not reported</span>' : fmtTokens(total);
   return '<button class="node' + (traffic.node === node.id ? ' sel' : '') + '" data-node="' + esc(node.id) + '" aria-pressed="' + (traffic.node === node.id) +
     '"><div class="node-top"><strong>' + esc(node.name) + '</strong>' + trafficBadge(node.state) + '</div><dl class="kv">' +
     '<dt>Success</dt><dd>' + fmtCount(node.ok) + '</dd><dt>Failed</dt><dd' + (node.failed ? ' class="f"' : '') + '>' + fmtCount(node.failed) + '</dd>' +
-    [['Token In', node.tokensIn], ['Token Out', node.tokensOut], ['Cache Read', node.cached], ['Cache Write', node.cacheWrite], ['Uncached In', node.uncached],
-      ['Reasoning', node.reasoning], ['Total', tokenTotal(node)]].map(([name, value]) => '<dt>' + name + '</dt><dd>' + tokens(value) + '</dd>').join('') + '</dl>' + (note ? '<small>' + note + '</small>' : '') + '</button>';
+    '<dt>Total Token</dt><dd>' + tokens + '</dd><dt>Cache Rate</dt><dd>' + cacheRate(node) + '</dd></dl>' +
+    (note ? '<small>' + note + '</small>' : '') + '</button>';
 }
 
 function trafficLeaf(leaf, router) {
@@ -147,7 +149,7 @@ function trafficBranch(node, data, head) {
 function trafficMap(data) {
   const [root, ...branches] = data.nodes;
   const first = branches.find((node) => node.leaves.length);
-  return '<section class="panel"><div class="panel-head"><div><h2>Traffic map</h2><p>Line width follows request count. Select a node to see it over time. Rows inside a router are its own counts, so they can differ from what Zerouter logged. So are the tokens of a router; Zerouter shows the sum of its tools. Reasoning counts only what was reported.</p></div>' +
+  return '<section class="panel"><div class="panel-head"><div><h2>Traffic map</h2><p>Line width follows request count. Select a node to see it over time. Rows inside a router are its own counts, so they can differ from what Zerouter logged. Router token counts come from each router; Zerouter shows the sum of its tools. Cache Rate = Cache Read / Token In.</p></div>' +
     '<div class="legend">' + trafficBadge('ok', 'Stable, under 1% failed') + trafficBadge('warn', 'Watch, 1 to 5%') + trafficBadge('bad', 'Failing, 5% or more') + '</div></div>' +
     '<div class="map" id="traffic-map"><svg class="wires" id="traffic-wires" aria-hidden="true"></svg><div>' +
     trafficNode(root, data.unreached ? fmtCount(data.unreached) + ' failed before reaching a tool' : '') +
@@ -284,9 +286,8 @@ function trafficQuota(account, name) {
 
 const TRAFFIC_TOKEN_HEAD = ['Token In', 'Token Out', 'Cache Read', 'Cache Write', 'Uncached In', 'Reasoning', 'Total', 'Cache Rate'].map((name) => '<th class="r">' + name + '</th>').join('');
 function trafficTokens(item) {
-  const rate = item.tokensIn && item.cached != null ? fmtShare(item.cached / item.tokensIn) : noData;
   return [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite, item.uncached, item.reasoning].map((value) => '<td class="r">' + fmtTokens(value) + '</td>').join('') +
-    '<td class="r"><b>' + fmtTokens(tokenTotal(item)) + '</b></td><td class="r"><b>' + rate + '</b></td>';
+    '<td class="r"><b>' + fmtTokens(tokenTotal(item)) + '</b></td><td class="r"><b>' + cacheRate(item) + '</b></td>';
 }
 
 function trafficMark(name) {

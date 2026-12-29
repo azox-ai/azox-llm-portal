@@ -131,17 +131,22 @@ test('both load tables show tokens in full, with total and cache rate in bold', 
   assert.doesNotMatch(html, /not recorded|NaN|undefined/);
 });
 
-test('a big node lists every token count, and says which were not reported', async () => {
+test('large map nodes show only total tokens and cache rate alongside request counts', async () => {
   const db = openDatabase(':memory:');
   addRows(db, 'litellm', [row({ ok: 30, tokensIn: 1 }), row({ node: 'gpustack', ok: 5, tokensIn: 40, tokensOut: 2 })], { lastOk: NOW });
   await runTrafficTick(db, [{ key: 'ninerouter', read: async ({ step }) => ({
     rows: step === 60 ? [row({ node: 'ninerouter', leaf: 'a', ok: 30, tokensIn: 200_000, tokensOut: 50_000, cached: 150_000, cacheWrite: 20_000, reasoning: 9000 })] : [],
     accounts: [] }) }], NOW);
+  await runTrafficTick(db, [{ key: 'omniroute', read: async ({ step }) => ({
+    rows: step === 60 ? [row({ node: 'omniroute', ok: 2, tokensIn: 20, cached: 0 })] : [],
+    accounts: [] }) }], NOW);
   const html = show(db);
   const pairs = (id) => Object.fromEntries([...html.split('data-node="' + id + '"')[1].split('</dl>')[0].matchAll(/<dt>(.+?)<\/dt><dd.*?>(.+?)<\/dd>/g)].map((m) => [m[1], m[2].replace(/<.+?>/g, '')]));
-  assert.deepEqual(pairs('ninerouter'), { Success: '30', Failed: '0', 'Token In': '200K', 'Token Out': '50K', 'Cache Read': '150K', 'Cache Write': '20K', 'Uncached In': '30K', Reasoning: '9K', Total: '250K' });
-  assert.deepEqual(pairs('gpustack'), { Success: '5', Failed: '0', 'Token In': '40', 'Token Out': '2', 'Cache Read': 'not reported', 'Cache Write': 'not reported', 'Uncached In': 'not reported', Reasoning: 'not reported', Total: '42' });
-  assert.equal(pairs('root').Total, '250K');
+  assert.deepEqual(pairs('ninerouter'), { Success: '30', Failed: '0', 'Total Token': '250K', 'Cache Rate': '75%' });
+  assert.deepEqual(pairs('gpustack'), { Success: '5', Failed: '0', 'Total Token': '42', 'Cache Rate': 'no data' });
+  assert.equal(pairs('omniroute')['Cache Rate'], '0%');
+  assert.equal(pairs('root')['Total Token'], '250K');
+  assert.equal(pairs('root')['Cache Rate'], '75%');
 });
 
 const loadData = (accounts) => ({ period: '1h', peakUnit: 'min', providers: [], accounts: accounts.map((item) => ({ ok: 1, failed: 0, peak: 1, via: ['9Router'], active: true, portalId: null, ...item })) });
