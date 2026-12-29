@@ -174,7 +174,27 @@ test('cache counts are summed, and unknown when a real part of the input came wi
   assert.deepEqual(result.accounts.map(pick), [[1010, 50, 605, 100, 305, 30], [500, 0, 0, null, null, null]]);
   assert.deepEqual(pick(result.providers.find((item) => item.name === 'Anthropic API')), [520, 7, 400, 0, 120, null], '4% without counts is close enough');
   assert.equal(node(result, 'any-omniroute'), undefined);
-  assert.equal(node(result, 'root').cached, null, 'LiteLLM does not tell');
+  assert.equal(result.nodes.find((item) => item.kind === 'provider').cached, null, 'LiteLLM does not tell');
+});
+
+test('a router node shows the tokens the router counted, and Zerouter the sum of its tools', async () => {
+  const db = openDatabase(':memory:');
+  const pick = (item) => [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite, item.uncached, item.reasoning];
+  seed(db, 'litellm', [row({ ok: 30, tokensIn: 900, tokensOut: 9 }), row({ node: 'any-omniroute', ok: 4, tokensIn: 100, tokensOut: 1 }),
+    row({ node: 'gpustack', ok: 5, tokensIn: 40 }), row({ node: 'localai', ok: 5 })]);
+  await seedRouter(db, 'ninerouter', [row({ leaf: 'a', ok: 30, tokensIn: 1000, tokensOut: 10, cached: 700, cacheWrite: 100, reasoning: 3 }),
+    row({ leaf: 'gone', ok: 1, tokensIn: 200, tokensOut: 2, cached: 0, cacheWrite: 0 })], [account('a', 'claude')]);
+  const result = view(db);
+  assert.deepEqual(pick(node(result, 'ninerouter')), [1200, 12, 700, 100, 400, 3], 'also what an unlisted account used');
+  assert.deepEqual([node(result, 'ninerouter').ok, node(result, 'root').ok], [30, 44], 'requests still come from the Zerouter log');
+  assert.deepEqual(pick(node(result, 'any-omniroute') || node(result, 'omniroute')), [100, 1, null, null, null, null], 'not read yet: only what Zerouter logged');
+  assert.deepEqual(pick(node(result, 'gpustack')), [40, 0, null, null, null, null]);
+  assert.equal(node(result, 'localai').tokensIn, null);
+  assert.deepEqual(pick(node(result, 'root')), [1340, 13, null, null, null, 3], 'a tenth of the input came without cache counts');
+  await seedRouter(db, 'omniroute', [row({ leaf: 'b', ok: 4, tokensIn: 100, tokensOut: 1, cached: 50, cacheWrite: 0, reasoning: 1 })], [account('b', 'claude')]);
+  assert.deepEqual(pick(node(view(db), 'root')), [1340, 13, 750, 100, 490, 4]);
+  setState(db, 'ninerouter', { lastOk: NOW - 7200 });
+  assert.equal(node(view(db), 'ninerouter').tokensIn, 900, 'a router not read in this period falls back to the Zerouter log');
 });
 
 test('endpoint is for admins, checks its input and never returns an e-mail sent by a router', async (t) => {

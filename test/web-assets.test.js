@@ -270,6 +270,15 @@ test('audit timestamps render in Vietnam time', () => {
   assert.match(appScript, /Time \(GMT\+7\)/);
 });
 
+test('the sidebar starts collapsed and remembers when it was expanded', () => {
+  const html = renderApp();
+  assert.match(html, /<button [^>]*id="sidebar-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="nav"/);
+  assert.match(html, /localStorage\.getItem\('portal-sidebar'\) === 'open'/);
+  assert.match(appScript, /localStorage\.setItem\(SIDEBAR_KEY/);
+  assert.match(styles, /:root\{--sidebar-w:66px\}/);
+  assert.match(styles, /:root\[data-sidebar="open"\]\{--sidebar-w:236px\}/);
+});
+
 test('served assets contain the 9Router-inspired portal shell', () => {
   assert.match(renderApp(), /<aside class="sidebar">/);
   assert.match(renderApp(), /id="modal-root"/);

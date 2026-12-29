@@ -44,10 +44,13 @@ body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system
 code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 
 /* ---------------------------------------------------------------- shell */
-.sidebar{position:fixed;inset:0 auto 0 0;width:236px;background:var(--sidebar);border-right:1px solid var(--border);padding:22px 14px;display:flex;flex-direction:column}
+/* Collapsed to its icons unless the html element says open. */
+:root{--sidebar-w:66px}
+:root[data-sidebar="open"]{--sidebar-w:236px}
+.sidebar{position:fixed;inset:0 auto 0 0;width:var(--sidebar-w);background:var(--sidebar);border-right:1px solid var(--border);padding:18px 8px;overflow-y:auto;display:flex;flex-direction:column}
 body.signed-out .sidebar,body.signed-out .topbar #session{display:none}
 body.signed-out .workspace{margin-left:0;width:100%}
-.brand{display:flex;gap:11px;align-items:center;padding:0 6px 24px}
+.brand{display:flex;gap:11px;align-items:center;padding:0 8px 20px}
 .brand-mark{width:34px;height:34px;border-radius:var(--radius);background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800;box-shadow:var(--shadow-warm)}
 .brand strong{display:block;font-size:14px}
 .brand small{display:block;color:var(--subtle);font-size:10px;letter-spacing:1.2px;text-transform:uppercase}
@@ -56,9 +59,17 @@ body.signed-out .workspace{margin-left:0;width:100%}
 .nav-item:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .nav-item.active{background:var(--surface);color:var(--brand);box-shadow:var(--shadow-soft)}
 .nav-item .ico{width:18px;text-align:center}
+#sidebar-toggle{margin-bottom:10px}
+#sidebar-toggle .ico{display:grid;place-items:center;height:20px}
+#sidebar-toggle svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:root[data-sidebar="open"] #sidebar-toggle svg{transform:rotate(180deg)}
+:root[data-sidebar="open"] .sidebar{padding:22px 14px}
+:root:not([data-sidebar="open"]) .brand>div:last-child{display:none}
+:root:not([data-sidebar="open"]) .nav-item{justify-content:center;font-size:0;gap:0}
+:root:not([data-sidebar="open"]) .nav-item .ico{font-size:15px}
 .sidebar-note{margin-top:auto;display:flex;align-items:center;gap:7px;color:var(--subtle);font-size:11px;padding:8px 6px}
 .status-dot{width:7px;height:7px;border-radius:50%;background:var(--success)}
-.workspace{margin-left:236px;width:calc(100% - 236px);min-height:100vh}
+.workspace{margin-left:var(--sidebar-w);width:calc(100% - var(--sidebar-w));min-height:100vh}
 .topbar{height:66px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 26px;position:sticky;top:0;z-index:5}
 h1{font-size:19px;margin:2px 0 0}
 .eyebrow{font-size:10px;letter-spacing:1.4px;color:var(--brand);font-weight:800}
@@ -325,11 +336,7 @@ tr:hover td{background:var(--bg-alt)}
 .pagination{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:14px 18px;border-top:1px solid var(--border-subtle);color:var(--muted);font-size:12px}
 
 @media(max-width:860px){
-  .sidebar{width:66px;padding:18px 8px}
-  .brand>div:last-child,.sidebar-note span:last-child{display:none}
-  .brand{padding:0 8px 20px}
-  .nav-item{justify-content:center;font-size:0;gap:0}
-  .nav-item .ico{font-size:15px}
+  :root[data-sidebar="open"] .sidebar{z-index:6;box-shadow:var(--shadow-elev)}
   .workspace{margin-left:66px;width:calc(100% - 66px)}
   .topbar{padding:0 14px}
   main{padding:14px}

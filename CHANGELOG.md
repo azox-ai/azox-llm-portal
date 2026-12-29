@@ -8,6 +8,9 @@
 - Portal đọc số liệu mỗi phút từ LiteLLM, 9Router, OmniRoute, GPUStack và vLLM vào SQLite. Nguồn nào không cấu hình thì bỏ qua; nguồn đọc lỗi hiện giờ đọc gần nhất, không hiện số 0.
 - Tài khoản Claude/Codex hiện đúng tên như trang `Providers` (thường là email), kèm provider; chỉ admin xem được.
 - Hai bảng `Load by provider` và `Load by account` xếp trên dưới, có Token In, Token Out, Cache Read, Cache Write, Uncached In, Reasoning, Total và Cache Rate. Reasoning chỉ gồm phần router ghi nhận được nên có thể thấp hơn thực tế.
+- Node lớn trên `Traffic map` hiện đủ Token In, Token Out, Cache Read, Cache Write, Uncached In, Reasoning và Total. Token của 9Router/OmniRoute là số router tự đếm; Zerouter là tổng các tool phía sau.
+- `Load by account` có logo Claude/Codex/Grok ở đầu dòng và nút bật/tắt từng tài khoản như trang `Providers`. Tài khoản chỉ có trong router (ví dụ Grok) không có nút.
+- Sidebar trái thu gọn/mở rộng được, mặc định thu gọn; trình duyệt nhớ lựa chọn. Trên màn hình nhỏ, sidebar mở đè lên nội dung và tự đóng khi chọn trang.
 - Số request lỗi của từng tài khoản 9Router hiện thành số, kèm mốc bắt đầu đếm; trạng thái chỉ tính từ mốc đó.
 - Tài khoản mới hoặc provider nối thẳng vào Zerouter tự xuất hiện, không cần sửa code.
 

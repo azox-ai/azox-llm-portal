@@ -140,6 +140,8 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   };
 
   const tops = new Tally(bins.length);
+  // Everything a router counted itself, also what no listed account explains.
+  const routed = new Tally(bins.length);
   const leaves = new Tally(bins.length);
   const models = new Tally(bins.length);
   const gpuShare = new Tally(bins.length);
@@ -191,6 +193,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         gpuShare.add(row.leaf, row, bar);
       } else {
         const id = `${key}/${row.leaf}`;
+        if (ROUTERS.includes(key)) routed.add(key, row, bar);
         if (row.leaf.startsWith('provider:') && !keyless.has(id)) {
           unreachedIn.set(key, (unreachedIn.get(key) || 0) + row.failed);
           continue;
@@ -244,8 +247,14 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
 
   const LEAF_SOURCE = { ninerouter: 'ninerouter', omniroute: 'omniroute', gpustack: 'gpustack', localai: 'vllm' };
   const byTraffic = (a, b) => (b.ok + b.failed) - (a.ok + a.failed);
+  // LiteLLM's own rows do not tell cache or reasoning, so the tokens of a router are
+  // the ones it counted itself, and Zerouter's are the sum of the tools behind it.
+  const tokenItem = (id) => (ROUTERS.includes(id) && readable(sources.get(id)) ? routed : tops).get(id);
+  const everyTool = { ok: tops.get('root').ok, ...noTokens() };
+  for (const id of found.keys()) addTokens(everyTool, tokenItem(id));
   const top = (id, name, kind) => ({
     id, name, kind, lastOk: litellm?.lastOk ?? null, stale: litellm?.stale ?? true, ...measure(tops.get(id), litellm),
+    ...(readable(litellm) ? tokensOf(id === 'root' ? everyTool : tokenItem(id)) : {}),
   });
   const branches = [...found.values()].filter((node) => node.id !== NO_NODE).map((node) => {
     const inside = sources.get(LEAF_SOURCE[node.id]);
