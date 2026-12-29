@@ -143,4 +143,45 @@ CREATE TABLE IF NOT EXISTS model_tier_links (
   PRIMARY KEY (model_id, tier_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS model_tier_links_tier ON model_tier_links(tier_id);
+
+-- Traffic page. Only aggregates are stored: no prompt, key, user or e-mail.
+-- step is 60 (kept 48 hours) or 3600 (kept 31 days). leaf is the account,
+-- connection or GPU host inside a node, empty when the source has none.
+CREATE TABLE IF NOT EXISTS traffic_buckets (
+  source TEXT NOT NULL,
+  step INTEGER NOT NULL CHECK (step IN (60, 3600)),
+  t INTEGER NOT NULL,
+  node TEXT NOT NULL,
+  leaf TEXT NOT NULL,
+  model TEXT NOT NULL,
+  ok INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  cached INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (source, step, t, node, leaf, model)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS traffic_sources (
+  source TEXT PRIMARY KEY,
+  last_ok INTEGER,
+  error TEXT,
+  data TEXT NOT NULL DEFAULT '{}'
+) STRICT;
+
+-- Connections as last reported by a router. Rows are never deleted, so past
+-- traffic keeps its name after a connection is removed.
+CREATE TABLE IF NOT EXISTS traffic_accounts (
+  source TEXT NOT NULL,
+  id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  provider_name TEXT,
+  label TEXT,
+  auth_type TEXT,
+  portal_id INTEGER,
+  active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+  listed INTEGER NOT NULL DEFAULT 1 CHECK (listed IN (0, 1)),
+  PRIMARY KEY (source, id)
+) STRICT, WITHOUT ROWID;
 `;
