@@ -3,6 +3,7 @@ import { DAY, floorTo, getState, HOUR } from './store.js';
 
 // period: [length, bar width]
 const PERIODS = {
+  '1m': [60, 60], '10m': [600, 60], '30m': [1800, 60],
   '1h': [HOUR, 300], '3h': [3 * HOUR, 300], '8h': [8 * HOUR, 900], '24h': [DAY, 1800],
   '3d': [3 * DAY, 2 * HOUR], '7d': [7 * DAY, 4 * HOUR], '30d': [30 * DAY, DAY],
 };
@@ -27,7 +28,9 @@ export function stateOf(ok, failed) {
 function rangeOf(period, now) {
   const [length] = PERIODS[period];
   const source = length > DAY ? HOUR : 60;
-  return { source, from: floorTo(now - length, source) };
+  // Minute periods count elapsed buckets only, not the current partial minute.
+  const to = length < HOUR ? floorTo(now, source) : now + 1;
+  return { source, from: floorTo(now - length, source), to };
 }
 
 function readSources(db, now) {
@@ -111,11 +114,11 @@ class Tally {
 
 export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), names = {}, tzOffsetMinutes = 0 }) {
   const step = PERIODS[period][1];
-  const { from, source: resolution } = rangeOf(period, now);
+  const { from, to, source: resolution } = rangeOf(period, now);
   const tz = tzOffsetMinutes * 60;
   const start = floorTo(from + tz, step) - tz;
   const bins = [];
-  for (let t = start; t <= now; t += step) bins.push(t);
+  for (let t = start; t < to; t += step) bins.push(t);
   const barOf = (t) => Math.min(bins.length - 1, Math.max(0, Math.floor((t - start) / step)));
   const sources = readSources(db, now);
 
@@ -175,10 +178,10 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   const rows = db.prepare(`
     SELECT source, t, node, leaf, model, ok, failed, tokens_in AS tokensIn, tokens_out AS tokensOut,
       cached, cache_write AS cacheWrite, reasoning, duration_ms AS durationMs
-    FROM traffic_buckets WHERE source = ? AND step = ? AND t >= ?
+    FROM traffic_buckets WHERE source = ? AND step = ? AND t >= ? AND t < ?
   `);
   for (const [key, { failuresSince }] of sources) {
-    for (const row of rows.iterate(key, resolution, from)) {
+    for (const row of rows.iterate(key, resolution, from, to)) {
       const bar = barOf(row.t);
       // Only the routers tell cache reads; the others store 0.
       if (!ROUTERS.includes(key)) row.cached = null;
@@ -308,8 +311,8 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
       const range = rangeOf(key, now);
       const total = db.prepare(`
         SELECT COALESCE(SUM(ok), 0) AS ok, COALESCE(SUM(failed), 0) AS failed
-        FROM traffic_buckets WHERE source = 'litellm' AND step = ? AND t >= ?
-      `).get(range.source, range.from);
+        FROM traffic_buckets WHERE source = 'litellm' AND step = ? AND t >= ? AND t < ?
+      `).get(range.source, range.from, range.to);
       const known = Boolean(litellm?.lastOk && litellm.lastOk >= range.from);
       return { key, ok: known ? total.ok : null, failed: known ? total.failed : null, state: known ? stateOf(total.ok, total.failed) : 'unknown' };
     }),

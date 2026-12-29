@@ -8,7 +8,7 @@ export const trafficStyles = `
 .st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:650;white-space:nowrap;color:var(--muted)}
 .st svg{width:13px;height:13px;flex:0 0 13px}
 .st.ok{color:var(--success-text)}.st.warn{color:var(--warning-text)}.st.bad{color:var(--danger-text)}
-.periods{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.periods{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px;margin-bottom:18px}
 .period{display:block;text-align:left;padding:11px 13px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--border);font-weight:400;min-width:0}
 .period:hover:not(:disabled){color:var(--text)}
 .period b{display:block;font-size:12px;color:var(--muted);font-weight:650}
@@ -75,7 +75,8 @@ export const trafficStyles = `
 .gap{fill:var(--surface-2)}.hover{fill:var(--muted);opacity:.14}
 .tip{top:8px}.foot button{margin-left:8px;padding:4px 10px}
 @media(max-width:1180px){.map{grid-template-columns:1fr;row-gap:16px}.map svg.wires{display:none}.branch{grid-template-columns:1fr;row-gap:8px}.detail{grid-template-columns:minmax(0,1fr)}.detail>div+div{border-left:0;border-top:1px solid var(--border-subtle)}}
-@media(max-width:860px){.periods{grid-template-columns:repeat(4,minmax(0,1fr))}.leaf-head{display:none}.leaf{grid-template-columns:1fr auto;gap:3px 8px}.leaf>span:nth-child(n+3){text-align:left}.leaf>span:nth-child(even){text-align:right}.leaf>span:nth-child(3)::after{content:" ok";color:var(--muted)}.leaf>span:nth-child(4)::after{content:" failed";color:var(--muted)}.leaf>span:nth-child(5)::after{content:" tokens in";color:var(--muted)}.alert{grid-template-columns:1fr}.panel{overflow-x:auto}}
+@media(max-width:1320px){.periods{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:860px){.leaf-head{display:none}.leaf{grid-template-columns:1fr auto;gap:3px 8px}.leaf>span:nth-child(n+3){text-align:left}.leaf>span:nth-child(even){text-align:right}.leaf>span:nth-child(3)::after{content:" ok";color:var(--muted)}.leaf>span:nth-child(4)::after{content:" failed";color:var(--muted)}.leaf>span:nth-child(5)::after{content:" tokens in";color:var(--muted)}.alert{grid-template-columns:1fr}.panel{overflow-x:auto}}
 @media(max-width:620px){& table.t{min-width:540px}& table.t td code{white-space:nowrap}.periods{grid-template-columns:repeat(2,minmax(0,1fr))}.panel-head{padding:14px}.map{padding:14px}}
 }
 `;

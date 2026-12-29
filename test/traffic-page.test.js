@@ -37,6 +37,14 @@ test('traffic tab is served, and offered to admins only', async (t) => {
   assert.match(styles, /\.traffic-page\{/);
 });
 
+test('short period cards appear before the hour and day cards', () => {
+  const db = openDatabase(':memory:');
+  addRows(db, 'litellm', [row({ ok: 30 })], { lastOk: NOW });
+  const cards = [...show(db).matchAll(/data-period="([^"]+)" aria-pressed="([^"]+)"/g)];
+  assert.deepEqual(cards.map(([, period]) => period), ['1m', '10m', '30m', '1h', '3h', '8h', '24h', '3d', '7d', '30d']);
+  assert.equal(cards.find(([, , pressed]) => pressed === 'true')[1], '1h');
+});
+
 test('names coming from traffic are escaped', async () => {
   const db = openDatabase(':memory:');
   const evil = '<img src=x onerror=alert(1)>"';

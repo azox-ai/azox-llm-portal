@@ -9,7 +9,7 @@ its fixed node names must not be copied into the code.
 
 An admin must be able to answer three questions without querying databases:
 
-1. Is traffic stable over 1h, 3h, 8h, 24h, 3d, 7d and 30d?
+1. Is traffic stable over 1m, 10m, 30m, 1h, 3h, 8h, 24h, 3d, 7d and 30d? The minute periods exclude the current partial minute.
 2. How loaded is each provider (9Router, OmniRoute, OpenRouter, Anthropic, GreenNode and others)?
 3. How loaded is each account (Codex, Claude, Grok)?
 
