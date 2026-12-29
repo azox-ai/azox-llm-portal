@@ -43,7 +43,7 @@ async function readSource(db, source, now) {
     if (result.accounts) saveAccounts(db, source.key, result.accounts);
     if (result.data) data = result.data;
   }
-  setState(db, source.key, { lastOk: now, error: null, data });
+  setState(db, source.key, { lastOk: now, error: null, data: { ...data, readAll: undefined } });
 }
 
 export async function runTrafficTick(db, sources, now = Math.floor(Date.now() / 1000), logger = null) {

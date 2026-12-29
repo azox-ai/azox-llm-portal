@@ -100,3 +100,24 @@ test('a success rate is never rounded up to 100%', () => {
   assert.equal(fmtSuccess({ ok: 0, failed: 0 }), 'no traffic');
   assert.equal(fmtSuccess({ ok: null, failed: null }), 'no data');
 });
+
+test('both load tables show tokens in full, with total and cache rate in bold', async () => {
+  const db = openDatabase(':memory:');
+  addRows(db, 'litellm', [row({ node: 'any-9router', ok: 30 })], { lastOk: NOW });
+  await runTrafficTick(db, [{ key: 'ninerouter', read: async ({ step }) => ({
+    rows: step === 60 ? [row({ node: 'ninerouter', leaf: 'a', ok: 30, tokensIn: 200_000, tokensOut: 50_000, cached: 150_000, cacheWrite: 20_000 }),
+      row({ node: 'ninerouter', leaf: 'b', ok: 5, tokensIn: 4000, tokensOut: 1000 })] : [],
+    accounts: [{ id: 'a', provider: 'claude', providerName: 'Claude', label: 'work', authType: 'oauth', active: true, portalId: null, listed: true },
+      { id: 'b', provider: 'grok', providerName: 'Grok', label: 'Grok b', authType: 'oauth', active: true, portalId: null, listed: true }],
+    data: { failuresSince: NOW - 600 } }) }], NOW);
+  const html = show(db);
+  const load = html.slice(html.indexOf('Load by provider'));
+  const known = '<td class="r">200K</td><td class="r">50K</td><td class="r">150K</td><td class="r">20K</td><td class="r"><b>250K</b></td><td class="r"><b>75%</b></td>';
+  assert.equal(load.split(known).length - 1, 2, 'once per table');
+  assert.equal(load.split('<th class="r">Cache Write</th>').length - 1, 2);
+  assert.match(load, /<b>work<\/b><span class="row-sub">Claude, on, through 9Router/);
+  assert.match(load, /<b>Grok b<\/b><span class="row-sub">on, through 9Router/);
+  assert.match(load, /<td class="r">0<\/td><td class="r"><span class="dim">no data<\/span><\/td><td class="r"><b>5K<\/b><\/td><td class="r"><b>0%<\/b><\/td>/);
+  assert.match(html, /Failures per account counted since/);
+  assert.doesNotMatch(html, /not recorded|NaN|undefined/);
+});

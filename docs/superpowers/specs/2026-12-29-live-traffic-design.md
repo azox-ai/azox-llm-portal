@@ -63,19 +63,22 @@ Rules:
   routers is one row in `Load by account`. Accounts not managed by the Portal are listed without quota.
 - The router sends a label without the e-mail address. If the name is an e-mail, the label is provider plus
   a short connection id.
+- Changed 2026-12-29 on request: a Portal account is shown by the name it has on the `Providers` page, which is
+  usually its e-mail, with the provider beside it. The name comes from the Portal database, not from a router.
 
 ## Data
 
 | Source | Read path | Gives | Limit |
 |---|---|---|---|
 | LiteLLM | A new read-only role that may select only the safe columns of the spend log: no prompts, keys or users | Success, failure, tokens, duration per upstream and model | New credential, needs approval |
-| 9Router | New read-only internal endpoint behind the existing Portal sync token | Connections, usage per connection | History since 2026-12-17. Failures per account are not stored today; a small change adds counters, from that day on |
+| 9Router | New read-only internal endpoint behind the existing Portal sync token | Connections, usage per connection | History since 2026-12-17. Failures per account are not stored today; a small change adds counters, from that day on. The page shows the failures it has, says since when they are counted, and judges status only on the time from then on |
 | OmniRoute | Same kind of endpoint | Connections, success, failure, tokens | 30 days |
 | GPUStack | Its access log, mounted read-only | Requests per GPU host | Since 2026-12-28; test calls must be excluded |
 | vLLM | `/metrics` on the two existing addresses | Totals per GPU host; LocalAI is the total minus GPUStack | Counters only, reset on restart |
 
 Storage in the Portal SQLite: one table of buckets keyed by time, node and model, with success, failure,
-tokens in, tokens out, cached tokens and total duration. One-minute buckets for 48 hours, hourly buckets
+tokens in, tokens out, cache read, cache write and total duration. Cache write is null when the source did not
+report it. Adding that column makes both routers be read again in full once. One-minute buckets for 48 hours, hourly buckets
 for 31 days. Each run re-reads the last 30 minutes and replaces those buckets, because a request is written
 when it ends, not when it starts, and the longest one in a week took 15 min 08 s. First run backfills what each source still has.
 
@@ -84,7 +87,10 @@ If a source cannot be read, the others continue. Its node shows the time of the 
 ## Page
 
 - Seven period cards with success rate and state; models above 5% failures; map; detail of the selected node;
-  load by provider; load by account with quota from the existing quota service.
+  load by provider; below it, load by account with quota from the existing quota service.
+- Both load tables: Token In, Token Out, Cache Read, Cache Write, Total, Cache Rate. Token In already includes
+  cache read and cache write in both routers, so Total = In + Out and Cache Rate = Cache Read / Token In.
+  A cache number is shown only when at least 95% of the input tokens came with one; otherwise `no data`.
 - State: stable under 1% failed, watch from 1% to 5%, failing from 5%. Under 20 requests: low traffic.
 - "Failing now": at least 3 failures and 5% failed in the last 30 minutes.
 - Drawn with the existing vanilla JavaScript and SVG. No chart library, no CSP change. Refreshes every minute.
@@ -95,7 +101,7 @@ If a source cannot be read, the others continue. Its node shows the time of the 
 - Unit: bucket replacement, late rows, period edges, state thresholds, counter reset, node key rules.
 - **An unseen account and an unseen direct provider in the input appear in the output with no code or
   configuration change.**
-- A failed source does not produce zeros. Responses carry no e-mail, token, prompt or key.
+- A failed source does not produce zeros. Responses carry no token, prompt or key, and no e-mail sent by a router.
 - Non-admin gets 403. Page totals match a direct query of each source for the same period.
 
 ## Separate approvals before going live

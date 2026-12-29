@@ -42,22 +42,57 @@ function readSources(db, now) {
   }));
 }
 
+// Cache counts are shown only when nearly all input tokens came with one.
+const CACHE_COVERAGE = 0.95;
+const noTokens = () => ({ tokensIn: 0, tokensOut: 0, cached: 0, cacheWrite: 0, cachedOf: 0, cacheWriteOf: 0 });
+
+function addTokens(total, item) {
+  total.tokensIn += item.tokensIn;
+  total.tokensOut += item.tokensOut;
+  if (item.cached !== null) {
+    total.cached += item.cached;
+    total.cachedOf += item.cachedOf ?? item.tokensIn;
+  }
+  if (item.cacheWrite !== null) {
+    total.cacheWrite += item.cacheWrite;
+    total.cacheWriteOf += item.cacheWriteOf ?? item.tokensIn;
+  }
+}
+
+/** What was reported about tokens: null where it was not, never zero. */
+function tokensOf(item) {
+  const reported = !item.ok || item.tokensIn > 0;
+  const covered = (part) => reported && part >= item.tokensIn * CACHE_COVERAGE;
+  return {
+    tokensIn: reported ? item.tokensIn : null,
+    tokensOut: reported ? item.tokensOut : null,
+    cached: covered(item.cachedOf) ? item.cached : null,
+    cacheWrite: covered(item.cacheWriteOf) ? item.cacheWrite : null,
+  };
+}
+
 /** Sums rows per key and per bar, and remembers the busiest minute or hour. */
 class Tally {
   constructor(bars) { this.bars = bars; this.items = new Map(); }
 
   empty() {
-    return { ok: 0, failed: 0, tokensIn: 0, tokensOut: 0, cached: 0, durationMs: 0, lastFailure: null, times: new Map(),
+    return { ok: 0, failed: 0, ratedOk: 0, ratedFailed: 0, ...noTokens(), durationMs: 0, lastFailure: null, times: new Map(),
       okBars: Array(this.bars).fill(0), failedBars: Array(this.bars).fill(0) };
   }
 
-  add(key, row, bar) {
+  // Not rated: from before the source recorded every failure.
+  add(key, row, bar, rated = true) {
     let item = this.items.get(key);
     if (!item) {
       item = this.empty();
       this.items.set(key, item);
     }
-    for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) item[field] += row[field];
+    for (const field of ['ok', 'failed', 'durationMs']) item[field] += row[field];
+    addTokens(item, row);
+    if (rated) {
+      item.ratedOk += row.ok;
+      item.ratedFailed += row.failed;
+    }
     item.okBars[bar] += row.ok;
     item.failedBars[bar] += row.failed;
     if (row.failed) item.lastFailure = Math.max(item.lastFailure || 0, row.t);
@@ -93,10 +128,8 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
       ok: known ? item.ok : null,
       failed: known ? item.failed : null,
       failedSince: known ? since : null,
-      tokensIn: !known || (item.ok && !item.tokensIn) ? null : item.tokensIn,
-      tokensOut: known ? item.tokensOut : null,
-      cached: known ? item.cached : null,
-      state: known && !since ? stateOf(item.ok, item.failed) : 'unknown',
+      ...(known ? tokensOf(item) : { tokensIn: null, tokensOut: null, cached: null, cacheWrite: null }),
+      state: known ? stateOf(item.ratedOk, item.ratedFailed) : 'unknown',
       series: { ok: mask(item.okBars), failed: mask(item.failedBars, since || 0) },
     };
   };
@@ -114,8 +147,13 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   };
 
   const accountRows = db.prepare('SELECT * FROM traffic_accounts').all();
+  // A Portal account goes by the name it has on the Providers page. What a router
+  // sends is never trusted to be a name: see safeLabel.
+  const displayNames = new Map(db.prepare('SELECT id, display_name FROM provider_accounts').all()
+    .map((item) => [item.id, item.display_name]));
+  const accountProvider = (item) => item.provider_name || providerName(item.provider);
   const accountName = (item) => (item.portal_id === null
-    ? item.label : `${item.provider_name || providerName(item.provider)} portal-${item.portal_id}`);
+    ? item.label : displayNames.get(item.portal_id) || `${accountProvider(item)} portal-${item.portal_id}`);
   const accountKey = (item) => (item.portal_id === null ? `${item.source}/${item.id}` : `portal-${item.portal_id}`);
   const accountOf = new Map(accountRows.filter((item) => item.portal_id !== null || item.auth_type === 'oauth')
     .map((item) => [`${item.source}/${item.id}`, accountKey(item)]));
@@ -129,12 +167,14 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
 
   const rows = db.prepare(`
     SELECT source, t, node, leaf, model, ok, failed, tokens_in AS tokensIn, tokens_out AS tokensOut,
-      cached, duration_ms AS durationMs
+      cached, cache_write AS cacheWrite, duration_ms AS durationMs
     FROM traffic_buckets WHERE source = ? AND step = ? AND t >= ?
   `);
-  for (const key of sources.keys()) {
+  for (const [key, { failuresSince }] of sources) {
     for (const row of rows.iterate(key, resolution, from)) {
       const bar = barOf(row.t);
+      // Only the routers tell cache reads; the others store 0.
+      if (!ROUTERS.includes(key)) row.cached = null;
       if (key === 'litellm') {
         const node = describe(row.node);
         found.set(node.id, node);
@@ -150,12 +190,13 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
           unreachedIn.set(key, (unreachedIn.get(key) || 0) + row.failed);
           continue;
         }
-        leaves.add(id, row, bar);
-        models.add(JSON.stringify([id, row.model]), row, bar);
+        const rated = row.t >= (failuresSince || 0);
+        leaves.add(id, row, bar, rated);
+        models.add(JSON.stringify([id, row.model]), row, bar, rated);
         if (accountOf.has(id)) accountTotals.add(accountOf.get(id), row, bar);
         if (key === 'gpustack' && row.t >= vllmFirst) {
-          const minus = { t: row.t };
-          for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) minus[field] = -row[field];
+          const minus = { t: row.t, cached: null, cacheWrite: null };
+          for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'durationMs']) minus[field] = -row[field];
           gpuShare.add(row.leaf, minus, bar);
         }
       }
@@ -171,7 +212,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
     if (ROUTERS.includes(id)) {
       return accountRows.filter((item) => item.source === id)
         .map((item) => ({
-          id: `${id}/${item.id}`, name: accountName(item), provider: item.provider_name || providerName(item.provider),
+          id: `${id}/${item.id}`, name: accountName(item), provider: accountProvider(item),
           active: Boolean(item.active) || keyless.has(`${id}/${item.id}`),
           listed: Boolean(item.listed) || keyless.has(`${id}/${item.id}`),
           ...measure(leaves.get(`${id}/${item.id}`), sources.get(id)),
@@ -190,7 +231,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
     const positive = (value) => Math.max(0, value);
     return [...gpuShare.items].map(([host, item]) => {
       const share = { ...item, okBars: item.okBars.map(positive), failedBars: item.failedBars.map(positive) };
-      for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) share[field] = positive(item[field]);
+      for (const field of ['ok', 'failed', 'ratedOk', 'ratedFailed', 'tokensIn', 'tokensOut', 'durationMs']) share[field] = positive(item[field]);
       return { id: `localai/${host}`, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
         ...measure(share, sources.get('vllm')) };
     });
@@ -218,11 +259,11 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   const addProvider = (name, via, item) => {
     if (!item.ok && !item.failed) return;
     const key = name.toLowerCase();
-    const total = providers.get(key) || { name, ok: 0, failed: 0, tokensIn: 0, via: new Set() };
+    const total = providers.get(key) || { name, ok: 0, failed: 0, ...noTokens(), via: new Set() };
     providers.set(key, total);
     total.ok += item.ok;
     total.failed += item.failed;
-    total.tokensIn += item.tokensIn || 0;
+    addTokens(total, { ...item, tokensIn: item.tokensIn || 0, tokensOut: item.tokensOut || 0 });
     total.via.add(via);
   };
   for (const node of branches) {
@@ -238,8 +279,8 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
     const total = accountTotals.get(id);
     if (!item.listed && !total.ok && !total.failed) continue;
     const known = accounts.get(id) || {
-      id, portalId: item.portal_id, name: accountName(item), active: false, ok: total.ok, failed: total.failed,
-      tokensIn: total.tokensIn, cached: total.cached, peak: Math.max(0, ...total.times.values()), via: [],
+      id, portalId: item.portal_id, name: accountName(item), provider: accountProvider(item), active: false,
+      ok: total.ok, failed: total.failed, ...tokensOf(total), peak: Math.max(0, ...total.times.values()), via: [],
     };
     known.active ||= Boolean(item.active);
     known.via.push(nameOf[item.source] || item.source);
@@ -262,7 +303,8 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
     nodes: [top('root', 'Zerouter', 'root'), ...branches],
     unreached: tops.get(NO_NODE).failed,
     models: modelList(db, models, describe, now),
-    providers: [...providers.values()].sort(byTraffic).map((item) => ({ ...item, via: [...item.via] })),
+    providers: [...providers.values()].sort(byTraffic)
+      .map((item) => ({ name: item.name, ok: item.ok, failed: item.failed, ...tokensOf(item), via: [...item.via] })),
     accounts: [...accounts.values()].sort(byTraffic),
     peakUnit: resolution === HOUR ? 'hour' : 'min',
   };
@@ -292,7 +334,7 @@ function modelList(db, models, describe, now) {
       else broken = false;
     }
     return {
-      node, model, ok: item.ok, failed: item.failed, state: stateOf(item.ok, item.failed),
+      node, model, ok: item.ok, failed: item.failed, state: stateOf(item.ratedOk, item.ratedFailed),
       avgMs: item.ok && item.durationMs ? Math.round(item.durationMs / item.ok) : null,
       live: recent.failed >= 3 && recent.failed / (recent.ok + recent.failed) >= 0.05,
       since, lastFailure: minutes.findLast((minute) => minute.failed)?.t ?? item.lastFailure,

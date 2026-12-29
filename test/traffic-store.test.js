@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDatabase } from '../src/db/index.js';
 import {
   addRows, getState, MINUTE_KEEP, HOUR_KEEP, prune, readPlan, replaceRange, setState,
 } from '../src/services/traffic/store.js';
+import { runTrafficTick } from '../src/services/traffic/collector.js';
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -101,4 +105,46 @@ test('source state survives a partial update', () => {
   setState(db, 's', { lastOk: 5, data: { offset: 9 } });
   setState(db, 's', { error: 'HTTP 502' });
   assert.deepEqual(getState(db, 's'), { lastOk: 5, error: 'HTTP 502', data: { offset: 9 } });
+});
+
+test('cache writes add up in a minute and an hour, and one row without them makes the sum unknown', () => {
+  const db = openDatabase(':memory:');
+  const hour = floor(NOW, HOUR);
+  const sums = (step) => db.prepare('SELECT cache_write AS w FROM traffic_buckets WHERE step = ? ORDER BY t').all(step).map((item) => item.w);
+  replaceRange(db, 'r', { from: hour, to: hour + HOUR, step: 60 }, [row(hour, { cacheWrite: 4 }), row(hour, { cacheWrite: 3 }), row(hour + 60, { cacheWrite: 0 })]);
+  assert.deepEqual([sums(60), sums(HOUR)], [[7, 0], [7]]);
+  replaceRange(db, 'r', { from: hour + 60, to: hour + HOUR, step: 60 }, [row(hour + 60, { cacheWrite: 1 }), row(hour + 60)]);
+  assert.deepEqual([sums(60), sums(HOUR)], [[7, null], [null]]);
+});
+
+test('an existing database gets the cache write column, and routers are read again in full once', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'traffic-')), 'portal.sqlite');
+  let db = openDatabase(path);
+  db.exec('ALTER TABLE traffic_buckets DROP COLUMN cache_write');
+  db.prepare("INSERT INTO traffic_buckets (source, step, t, node, leaf, model, ok) VALUES ('ninerouter', 60, ?, 'ninerouter', 'a', 'm', 1)").run(floor(NOW - 60, 60));
+  for (const key of ['ninerouter', 'litellm']) setState(db, key, { lastOk: NOW - 60, data: { failuresSince: 5 } });
+  db.close();
+  db = openDatabase(path);
+  assert.equal(total(db, 60).ok, 1, 'old numbers stay');
+  assert.equal(getState(db, 'litellm').data.readAll, undefined);
+  let reads = 0;
+  let broken = true;
+  const source = { key: 'ninerouter', read: async () => {
+    reads += 1;
+    if (broken && reads === 3) throw new Error('down');
+    return { rows: [] };
+  } };
+  await runTrafficTick(db, [source], NOW);
+  assert.equal(getState(db, 'ninerouter').data.readAll, 1, 'a full read that broke off starts again');
+  broken = false;
+  reads = 0;
+  await runTrafficTick(db, [source], NOW);
+  assert.ok(reads > 30, String(reads));
+  assert.deepEqual(getState(db, 'ninerouter').data, { failuresSince: 5 });
+  db.close();
+  db = openDatabase(path);
+  reads = 0;
+  await runTrafficTick(db, [source], NOW + 60);
+  assert.equal(reads, 1, 'a restart does not read everything again');
+  db.close();
 });

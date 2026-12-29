@@ -15,7 +15,7 @@ const view = (db, values = {}) => buildTraffic(db, { period: '1h', now: NOW, ...
 const node = (result, id) => result.nodes.find((item) => item.id === id);
 
 async function seedRouter(db, key, rows, accounts, data = {}) {
-  await runTrafficTick(db, [{ key, read: async (range) => ({ rows: range.step === 60 ? rows.map((r) => ({ ...r, node: key })) : [], accounts, data }) }], NOW);
+  await runTrafficTick(db, [{ key, read: async (range) => ({ rows: range.step === 60 ? rows.filter((r) => r.t >= range.from && r.t < range.to).map((r) => ({ ...r, node: key })) : [], accounts, data }) }], NOW);
 }
 
 test('state thresholds', () => {
@@ -64,9 +64,9 @@ test('one Portal account in two routers is one row, and so is one provider reach
   await seedRouter(db, 'omniroute', [row({ leaf: 'b', ok: 20, failed: 1, tokensIn: 20 })], [account('b', 'claude', { providerName: 'Claude', portalId: 2 })]);
   const result = view(db);
   assert.equal(result.accounts.length, 1, 'an API key is not an account');
-  assert.deepEqual({ ...result.accounts[0] }, { id: 'portal-2', portalId: 2, name: 'Claude portal-2', active: true, ok: 30, failed: 1, tokensIn: 30, cached: 0, peak: 31, via: ['9Router', 'OmniRoute'] });
+  assert.deepEqual({ ...result.accounts[0] }, { id: 'portal-2', portalId: 2, name: 'Claude portal-2', provider: 'Claude', active: true, ok: 30, failed: 1, tokensIn: 30, tokensOut: 0, cached: 0, cacheWrite: null, peak: 31, via: ['9Router', 'OmniRoute'] });
   const anthropic = result.providers.filter((item) => item.name === 'Anthropic API');
-  assert.deepEqual(anthropic, [{ name: 'Anthropic API', ok: 4, failed: 0, tokensIn: 6, via: ['9Router', 'direct'] }]);
+  assert.deepEqual(anthropic, [{ name: 'Anthropic API', ok: 4, failed: 0, tokensIn: 6, tokensOut: 0, cached: null, cacheWrite: null, via: ['9Router', 'direct'] }]);
 });
 
 test('router failures without an account are one number, not removed accounts or providers', async () => {
@@ -87,16 +87,20 @@ test('router failures without an account are one number, not removed accounts or
   assert.deepEqual(result.providers.map((item) => item.name), ['Claude', 'keyless', 'was-fine']);
 });
 
-test('failures that were not recorded are unknown, not zero', async () => {
+test('a router account shows the failures it has, and its status covers only the recorded time', async () => {
   const db = openDatabase(':memory:');
   seed(db, 'litellm', [row({ ok: 30 })]);
-  await seedRouter(db, 'ninerouter', [row({ leaf: 'a', ok: 30, failed: 2 })], [account('a', 'claude')], { failuresSince: NOW - 600 });
-  const [leaf] = node(view(db), 'ninerouter').leaves;
-  assert.deepEqual([leaf.failed, leaf.failedSince, leaf.state], [2, NOW - 600, 'unknown']);
+  await seedRouter(db, 'ninerouter', [row({ leaf: 'a', ok: 30, failed: 2 }), row({ leaf: 'a', t: NOW - 3000, ok: 9000, failed: 1 }), row({ leaf: 'b', t: NOW - 3000, ok: 9000 })], [account('a', 'claude'), account('b', 'claude')], { failuresSince: NOW - 600 });
+  const result = view(db);
+  const leaf = node(result, 'ninerouter').leaves.find((item) => item.id === 'ninerouter/a');
+  assert.deepEqual([leaf.ok, leaf.failed, leaf.failedSince, leaf.state], [9030, 3, NOW - 600, 'bad']);
+  assert.equal(result.models.find((item) => item.node === 'ninerouter/a').state, 'bad');
+  const quiet = node(result, 'ninerouter').leaves.find((item) => item.id === 'ninerouter/b');
+  assert.deepEqual([quiet.failed, quiet.state], [0, 'low']);
   assert.equal(leaf.series.failed[0], null);
   assert.equal(leaf.series.failed.at(-1) !== null, true);
   setState(db, 'ninerouter', { data: { failuresSince: NOW - 7200 } });
-  assert.equal(node(view(db), 'ninerouter').leaves[0].state, 'bad');
+  assert.equal(node(view(db), 'ninerouter').leaves.find((item) => item.id === 'ninerouter/a').state, 'ok');
 });
 
 test('a source that stopped answering leaves gaps, and one never read has no numbers', () => {
@@ -141,7 +145,39 @@ test('a failing model says since when, and stops being live once it recovers', (
   assert.equal(result.unreached, 4);
 });
 
-test('endpoint is for admins, checks its input and never returns an e-mail', async (t) => {
+test('a Portal account goes by its own name, also when two providers share it', async () => {
+  const db = openDatabase(':memory:');
+  db.prepare("INSERT INTO users (id, username, password_hash, role) VALUES (1, 'owner', 'x', 'user')").run();
+  const add = db.prepare("INSERT INTO provider_accounts (id, owner_id, provider, upstream_subject, display_name, credential_envelope) VALUES (?, 1, ?, ?, ?, 'x')");
+  add.run(2, 'claude', 's2', 'person@example.com');
+  add.run(3, 'codex', 's3', 'person@example.com');
+  await seedRouter(db, 'ninerouter', [row({ leaf: 'a', ok: 3 }), row({ leaf: 'b', ok: 2 }), row({ leaf: 'c', ok: 1 })], [
+    account('a', 'claude', { providerName: 'Claude', portalId: 2 }), account('b', 'codex', { providerName: 'Codex', portalId: 3 }),
+    account('c', 'codex', { providerName: 'Codex', portalId: 9 })]);
+  const result = view(db);
+  const expected = [['person@example.com', 'Claude'], ['person@example.com', 'Codex'], ['Codex portal-9', 'Codex']];
+  assert.deepEqual(result.accounts.map((item) => [item.name, item.provider]), expected);
+  assert.deepEqual(node(result, 'ninerouter').leaves.map((item) => [item.name, item.provider]), expected);
+});
+
+test('cache counts are summed, and unknown when a real part of the input came without them', async () => {
+  const db = openDatabase(':memory:');
+  seed(db, 'litellm', [row({ node: 'api.anthropic.com', ok: 1, tokensIn: 20 })]);
+  await seedRouter(db, 'omniroute', [
+    row({ leaf: 'a', ok: 2, tokensIn: 1000, tokensOut: 50, cached: 600, cacheWrite: 100 }),
+    row({ leaf: 'a', model: 'n', ok: 1, tokensIn: 10, cached: 5, cacheWrite: null }),
+    row({ leaf: 'k', ok: 1, tokensIn: 500, cached: 0, cacheWrite: null }),
+    row({ leaf: 'n', ok: 1, tokensIn: 500, tokensOut: 7, cached: 400, cacheWrite: 0 }),
+  ], [account('a', 'claude'), account('k', 'other'), account('n', 'anthropic', { providerName: 'Anthropic API', authType: 'apikey' })]);
+  const result = view(db);
+  const pick = (item) => [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite];
+  assert.deepEqual(result.accounts.map(pick), [[1010, 50, 605, 100], [500, 0, 0, null]]);
+  assert.deepEqual(pick(result.providers.find((item) => item.name === 'Anthropic API')), [520, 7, 400, 0], '4% without counts is close enough');
+  assert.equal(node(result, 'any-omniroute'), undefined);
+  assert.equal(node(result, 'root').cached, null, 'LiteLLM does not tell');
+});
+
+test('endpoint is for admins, checks its input and never returns an e-mail sent by a router', async (t) => {
   const { app, db } = await testApp();
   t.after(() => app.close());
   for (const [name, role] of [['root1', 'admin'], ['alice', 'user']]) {

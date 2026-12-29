@@ -81,6 +81,12 @@ export function migrate(db) {
     addColumn(db, 'model_catalog', 'status', "TEXT NOT NULL DEFAULT 'inactive' CHECK (status IN ('active', 'inactive'))");
   }
 
+  if (tableExists(db, 'traffic_buckets') && !columnNames(db, 'traffic_buckets').includes('cache_write')) {
+    addColumn(db, 'traffic_buckets', 'cache_write', 'INTEGER');
+    // Routers can still tell the cache writes of past requests.
+    db.exec("UPDATE traffic_sources SET data = json_set(data, '$.readAll', 1) WHERE source IN ('ninerouter', 'omniroute')");
+  }
+
   // Dropping the column also drops the old CHECK constraint that referenced it.
   if (tableExists(db, 'users') && columnNames(db, 'users').includes('must_change_password')) {
     db.exec('ALTER TABLE users DROP COLUMN must_change_password');

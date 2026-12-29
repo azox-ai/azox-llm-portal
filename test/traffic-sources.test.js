@@ -68,8 +68,8 @@ test('router reader sends the token, maps buckets and hides e-mails', async () =
           { id: 'new-one', provider: 'brand-new', providerName: null, label: 'Key 1', active: true, portalId: null },
         ],
         buckets: [
-          { t: 60, connectionId: 'abcdef123', provider: 'codex', model: 'm', ok: 2, failed: 1, tokensIn: 5, tokensOut: 6, cached: 1, durationMs: null },
-          { t: 60, connectionId: 'gone', provider: 'claude', model: 'm', ok: 1, failed: 0, tokensIn: 1, tokensOut: 1, cached: 0, durationMs: 9 },
+          { t: 60, connectionId: 'abcdef123', provider: 'codex', model: 'm', ok: 2, failed: 1, tokensIn: 5, tokensOut: 6, cached: 1, cacheWrite: 2, durationMs: null },
+          { t: 60, connectionId: 'gone', provider: 'claude', model: 'm', ok: 1, failed: 0, tokensIn: 1, tokensOut: 1, cached: 0, cacheWrite: null, durationMs: 9 },
           { t: 60, connectionId: null, provider: 'free', model: 'm', ok: 1, failed: 0, tokensIn: 1, tokensOut: 1, cached: 0, durationMs: 9 },
         ],
         failuresSince: 50,
@@ -86,6 +86,7 @@ test('router reader sends the token, maps buckets and hides e-mails', async () =
     ['gone', 'Claude gone', null, false], ['provider:free', 'free', null, false]]);
   assert.equal(result.accounts[0].authType, 'oauth');
   assert.equal(result.data.failuresSince, 50);
+  assert.deepEqual(result.rows.map((row) => row.cacheWrite), [2, null, null], 'an older router does not send it');
   assert.doesNotMatch(JSON.stringify(result), /@/);
 });
 
