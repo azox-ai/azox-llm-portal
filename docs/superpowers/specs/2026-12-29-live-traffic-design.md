@@ -53,8 +53,9 @@ There is no fixed list of accounts or providers in the page or the collector.
 
 Rules:
 
-- LiteLLM node key: host of `api_base`; if empty, `api_base` of the deployment in `model_id`; if that is
-  also unknown, `custom_llm_provider` for successful rows and "failed before reaching a tool" for failed rows.
+- LiteLLM node key: host of `api_base`, without the port; if empty, `custom_llm_provider` for successful rows
+  and "failed before reaching a tool" for failed rows. (Corrected 2026-12-29: the deployment table stores no
+  `api_base`, so a lookup through `model_id` is not possible.)
 - Friendly names come from a small lookup by host or provider id. An unknown one shows its host name, so
   a missing name never hides traffic.
 - Direct providers are split by model, not by API key: LiteLLM stores the deployment, not the upstream key.
@@ -67,7 +68,7 @@ Rules:
 
 | Source | Read path | Gives | Limit |
 |---|---|---|---|
-| LiteLLM | A view without prompts, keys or users, through a new read-only role | Success, failure, tokens, duration per upstream and model | New credential, needs approval |
+| LiteLLM | A new read-only role that may select only the safe columns of the spend log: no prompts, keys or users | Success, failure, tokens, duration per upstream and model | New credential, needs approval |
 | 9Router | New read-only internal endpoint behind the existing Portal sync token | Connections, usage per connection | History since 2026-12-17. Failures per account are not stored today; a small change adds counters, from that day on |
 | OmniRoute | Same kind of endpoint | Connections, success, failure, tokens | 30 days |
 | GPUStack | Its access log, mounted read-only | Requests per GPU host | Since 2026-12-28; test calls must be excluded |
@@ -75,8 +76,8 @@ Rules:
 
 Storage in the Portal SQLite: one table of buckets keyed by time, node and model, with success, failure,
 tokens in, tokens out, cached tokens and total duration. One-minute buckets for 48 hours, hourly buckets
-for 31 days. Each run re-reads the last 15 minutes and replaces those buckets, because a request is written
-when it ends, not when it starts. First run backfills what each source still has.
+for 31 days. Each run re-reads the last 30 minutes and replaces those buckets, because a request is written
+when it ends, not when it starts, and the longest one in a week took 15 min 08 s. First run backfills what each source still has.
 
 If a source cannot be read, the others continue. Its node shows the time of the last good reading, never zero.
 
@@ -99,9 +100,18 @@ If a source cannot be read, the others continue. Its node shows the time of the 
 
 ## Separate approvals before going live
 
-1. Read-only LiteLLM role and view.
+1. Read-only LiteLLM role with column grants.
 2. Deploy of Portal, including the read-only log mount.
 3. Deploy of the 9Router and OmniRoute changes.
+
+## Decided while planning
+
+- Column grants replace the view: a view blocks LiteLLM from changing a column type at upgrade.
+  9decision `e248b03f-8bbc-45c4-a57c-f5f0f881d536`, provider quyet, confidence 0.95.
+- 9Router: PR into `master`, plus the same change on the running 0.6.1 line, so this deploy does not also
+  upgrade 9Router. Same decision, confidence 0.98.
+- A request the client cancelled (499) is neither success nor failure of an account.
+- Charts leave a gap, not zero, for time a source did not cover.
 
 ## Left to the builder
 
