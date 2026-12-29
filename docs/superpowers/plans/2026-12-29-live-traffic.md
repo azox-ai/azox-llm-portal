@@ -37,8 +37,8 @@
 **Produces:**
 - Row: `{ t, node, leaf, model, ok, failed, tokensIn, tokensOut, cached, durationMs }`, `t` in epoch seconds.
 - `readPlan(state, now) -> [{ from, to, step }]`, day-sized hourly chunks older than 48 hours, then one minute range.
-- `replaceRange(db, source, { from, to, step }, rows)`, `addRows(db, source, rows)`, `rollup(db, source, from, now)`, `prune(db, now)`, `getState(db, source)`, `setState(db, source, patch)`.
-- Tables `traffic_buckets`, `traffic_sources`, `traffic_accounts`, `traffic_quota`.
+- `replaceRange(db, source, { from, to, step }, rows)`, `addRows(db, source, rows, patch)`, `prune(db, now)`, `getState(db, source)`, `setState(db, source, patch)`.
+- Tables `traffic_buckets`, `traffic_sources`, `traffic_accounts`. Quota is not stored: the page asks the existing quota endpoint.
 
 - [ ] Tests: replacing a range twice leaves one copy; a late row changes its old minute and its hour; `readPlan` with no state covers 31 days; with a reading three days old starts 30 minutes before it, floored to the hour; prune keeps 48 hours and 31 days.
 - [ ] Run `node --test test/traffic-store.test.js`, expect FAIL (module missing). Implement. Expect PASS. Commit.
@@ -51,9 +51,9 @@
 - `nodeKey({ apiBase, provider, ok })`, `describeHost(host, names) -> { name, kind }`, `providerName(id, nodeName)`, `safeLabel(label, provider, id)`.
 - `litellmReader(query)`, `routerReader({ key, baseUrl, token, fetchImpl })`, both `read({ from, to, step }) -> { rows, accounts? }`.
 - `readNewLines(dir, cursor) -> { rows, cursor }`; `readCounters(urls, previous, now, fetchImpl) -> { rows, counters }`.
-- `runTrafficTick(db, sources, now, logger)`, `startTrafficCollector(db, config, logger, quotaFetch) -> stop`.
+- `runTrafficTick(db, sources, now, logger)`, `startTrafficCollector(db, config, logger) -> stop`.
 - Router contract, `GET /api/internal/portal/traffic?from=&to=&step=`:
-  `{ accounts: [{ id, provider, providerName, label, active, portalId }], buckets: [{ t, connectionId, provider, model, ok, failed, tokensIn, tokensOut, cached, durationMs }], failuresSince }`.
+  `{ accounts: [{ id, provider, providerName, label, authType, active, portalId }], buckets: [{ t, connectionId, provider, model, ok, failed, tokensIn, tokensOut, cached, durationMs }], failuresSince }`.
 
 - [ ] Tests: node key drops the port, uses the provider for an empty successful row and `none` for an empty failed row; an unknown host keeps its own name; an e-mail label is replaced; the log reader ignores calls from outside the Docker network and internal routes, and survives rotation; a restarted counter adds its new value; one failing source leaves the others written and keeps its last good time.
 - [ ] Red, implement, green, commit.
