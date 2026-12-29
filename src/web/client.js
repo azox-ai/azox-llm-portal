@@ -1,3 +1,5 @@
+import { trafficScript } from './traffic-client.js';
+
 export const appScript = String.raw`
 const state = {
   me: null,
@@ -34,13 +36,16 @@ const TAB_PATHS = {
   providers: '/providers',
   models: '/models',
   sponsors: '/sponsors',
+  traffic: '/traffic',
   admin: '/admin',
   audit: '/audit',
 };
+const ADMIN_TABS = ['traffic', 'admin', 'audit'];
 const PATH_TABS = {
   '/providers': 'providers',
   '/models': 'models',
   '/sponsors': 'sponsors',
+  '/traffic': 'traffic',
   '/admin': 'admin',
   '/audit': 'audit',
 };
@@ -54,7 +59,7 @@ function pathForTab(tab) {
 }
 
 function tabIsAvailable(tab) {
-  return Boolean(TAB_PATHS[tab]) && (tab !== 'admin' && tab !== 'audit' || state.me?.role === 'admin');
+  return Boolean(TAB_PATHS[tab]) && (!ADMIN_TABS.includes(tab) || state.me?.role === 'admin');
 }
 
 function syncTabUrl(tab, replace = false) {
@@ -166,6 +171,7 @@ async function refresh() {
   // Quota is part of the Providers surface, so it loads with the page instead
   // of waiting for a click. Each card reports its own quota error.
   if (state.tab === 'providers') loadQuotas();
+  if (state.tab === 'traffic') void loadTraffic();
 }
 
 async function loadQuotas() {
@@ -719,14 +725,14 @@ function render(extra) {
   }
   $('page-title').textContent = state.view === 'password'
     ? 'Change password'
-    : ({ providers: 'Providers', models: 'Model', sponsors: 'Sponsors', admin: 'Admin', audit: 'Audit log' }[state.tab] || 'Portal');
+    : ({ providers: 'Providers', models: 'Model', sponsors: 'Sponsors', traffic: 'Traffic', admin: 'Admin', audit: 'Audit log' }[state.tab] || 'Portal');
   $('session').innerHTML = '<div class="who"><strong>' + esc(state.me.username) + '</strong><span>' + esc(state.me.role) + '</span></div>' +
     '<button id="btn-password-view">Change password</button><button class="ghost" id="btn-logout">Logout</button>';
   const navItems = [
     ['providers', '◈', 'Providers'],
     ['models', '▦', 'Model'],
     ['sponsors', '♧', 'Sponsors'],
-    ...(state.me.role === 'admin' ? [['admin', '♙', 'Admin'], ['audit', '≣', 'Audit log']] : []),
+    ...(state.me.role === 'admin' ? [['traffic', '∿', 'Traffic'], ['admin', '♙', 'Admin'], ['audit', '≣', 'Audit log']] : []),
   ];
   $('nav').innerHTML = navItems.map(([tab, icon, label]) => '<a class="nav-item ' + (state.tab === tab ? 'active' : '') +
     '" ' + (state.tab === tab ? 'aria-current="page" ' : '') + 'href="' + pathForTab(tab) +
@@ -737,6 +743,8 @@ function render(extra) {
       ? passwordView()
       : state.tab === 'audit'
         ? auditView()
+      : state.tab === 'traffic'
+        ? trafficView()
       : state.tab === 'admin'
         ? adminView()
         : state.tab === 'models'
@@ -747,6 +755,7 @@ function render(extra) {
   $('main').innerHTML = content;
   $('modal-root').innerHTML = modalView();
   bind();
+  if (state.tab === 'traffic' && !state.view) bindTraffic();
   if ($('edit-account-name') && state.modal?.focusName) {
     $('edit-account-name').focus();
     if (state.modal?.selectName) {
@@ -1278,6 +1287,7 @@ async function removeUser() {
   }
 }
 
+${trafficScript}
 (async function init() {
   bindBrowserNavigation();
   try {
