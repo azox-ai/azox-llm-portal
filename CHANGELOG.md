@@ -4,7 +4,7 @@
 
 ### Tính năng
 
-- Trang `Traffic` (chỉ admin): sơ đồ Zerouter, các tool phía sau và từng tài khoản/provider, kèm số request thành công, thất bại và token; xem theo 1/3/8/24h và 3/7/30d; tải theo provider và theo tài khoản.
+- Trang `Traffic` (chỉ admin): sơ đồ Zerouter, các tool phía sau và từng tài khoản/provider, kèm số request thành công, thất bại và token; xem theo 1/10/30 phút, 1/3/8/24h và 3/7/30d; tải theo provider và theo tài khoản.
 - Portal đọc số liệu mỗi phút từ LiteLLM, 9Router, OmniRoute, GPUStack và vLLM vào SQLite. Nguồn nào không cấu hình thì bỏ qua; nguồn đọc lỗi hiện giờ đọc gần nhất, không hiện số 0.
 - Tài khoản Claude/Codex hiện đúng tên như trang `Providers` (thường là email), kèm provider; chỉ admin xem được.
 - Hai bảng `Load by provider` và `Load by account` xếp trên dưới, có Token In, Token Out, Cache Read, Cache Write, Uncached In, Reasoning, Total và Cache Rate. Reasoning chỉ gồm phần router ghi nhận được nên có thể thấp hơn thực tế.

@@ -272,7 +272,7 @@ function trafficDetail(data) {
       ' <button id="traffic-all">' + (traffic.all ? 'Show fewer' : 'Show all') + '</button></div>' : '')
     : '<p class="empty">No model detail for this node.</p>';
   return '<section class="panel" id="traffic-detail"><div class="panel-head"><div><h2>' + esc(title) + ' over the last ' + data.period + '</h2><p>One bar is ' + width +
-    '. Shaded means no data.</p></div></div><div class="detail"><div>' + charts + '</div><div>' + table + '</div></div></section>';
+    '. ' + (data.step === 60 ? 'The current partial minute is excluded. ' : '') + 'Shaded means no data.</p></div></div><div class="detail"><div>' + charts + '</div><div>' + table + '</div></div></section>';
 }
 
 function trafficQuota(account, name) {

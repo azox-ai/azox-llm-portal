@@ -35,11 +35,31 @@ test('a period counts what is inside it, and bars follow the viewer time zone', 
   assert.equal(node(hour, 'root').ok, 12);
   assert.equal(node(hour, 'root').series.ok.reduce((a, b) => a + b, 0), 12);
   assert.equal(hour.bins.length, node(hour, 'root').series.ok.length);
-  assert.deepEqual(hour.periods.map((p) => [p.key, p.ok]), [['1h', 12], ['3h', 112], ['8h', 112], ['24h', 112], ['3d', 1112], ['7d', 1112], ['30d', 1112]]);
+  assert.deepEqual(hour.periods.map((p) => [p.key, p.ok]), [['1m', 5], ['10m', 5], ['30m', 5], ['1h', 12], ['3h', 112], ['8h', 112], ['24h', 112], ['3d', 1112], ['7d', 1112], ['30d', 1112]]);
   const days = view(db, { period: '30d', tzOffsetMinutes: 420 });
   assert.equal(new Date(days.bins.at(-1) * 1000).toISOString().slice(11, 16), '17:00', 'midnight in Vietnam');
   assert.equal(node(days, 'root').series.ok.at(-1), 112);
   assert.equal(days.peakUnit, 'hour');
+});
+
+test('minute periods count exactly the elapsed minute buckets and agree with their cards', () => {
+  const db = openDatabase(':memory:');
+  const end = Math.floor(NOW / 60) * 60;
+  seed(db, 'litellm', [row({ t: end - 31 * 60, ok: 1000 }), row({ t: end - 30 * 60, ok: 100 }),
+    row({ t: end - 10 * 60, ok: 10 }), row({ t: end - 60, ok: 3, failed: 1 }), row({ t: end, ok: 1000, failed: 1000 })]);
+  for (const [minutes, ok] of [[1, 3], [10, 13], [30, 113]]) {
+    const period = `${minutes}m`;
+    const result = view(db, { period, tzOffsetMinutes: 420 });
+    assert.equal(result.from, end - minutes * 60);
+    assert.equal(result.step, 60);
+    assert.equal(result.bins.length, minutes);
+    assert.equal(result.bins.at(-1), end - 60);
+    const root = node(result, 'root');
+    const card = result.periods.find((p) => p.key === period);
+    assert.deepEqual([root.ok, root.failed], [ok, 1]);
+    assert.deepEqual([card.ok, card.failed], [ok, 1]);
+    assert.equal(root.series.ok.reduce((sum, n) => sum + n, 0), ok);
+  }
 });
 
 test('an unseen account and an unseen direct provider appear with no code or setting change', async () => {
@@ -213,6 +233,11 @@ test('endpoint is for admins, checks its input and never returns an e-mail sent 
   assert.equal(empty.statusCode, 200);
   assert.equal(empty.headers['cache-control'], 'no-store');
   assert.equal(empty.json().configured, false);
+  for (const period of ['1m', '10m', '30m']) {
+    const response = await get(`/api/admin/traffic?period=${period}`, cookie);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().period, period);
+  }
   const { routerReader } = await import('../src/services/traffic/routers.js');
   const now = Math.floor(Date.now() / 1000);
   await runTrafficTick(db, [{ key: 'ninerouter', ...routerReader({ key: 'ninerouter', baseUrl: 'http://n', token: 't', fetchImpl: async () => Response.json({
