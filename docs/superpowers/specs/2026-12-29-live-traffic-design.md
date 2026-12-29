@@ -113,6 +113,14 @@ If a source cannot be read, the others continue. Its node shows the time of the 
 - A request the client cancelled (499) is neither success nor failure of an account.
 - Charts leave a gap, not zero, for time a source did not cover.
 
+- The Zerouter numbers come from LiteLLM's request log, which skips a request whose response id it already
+  has. OmniRoute sent one shared id at the start of every slow chat stream, so slow requests are missing from
+  the log. OmniRoute gets its own fix: one id per stream. 9decision `5048da41-7a5f-4f4f-9591-49154e1ef4d5`,
+  provider quyet, confidence 0.97. Rows already lost cannot be restored: periods that reach back before that
+  fix show too few successes and tokens, and a failure rate that is too high.
+- A node that counted at least 2% and 20 successes more than Zerouter logged says so under its numbers.
+- A failure a router records without an account is one number under that router, not a removed account.
+
 ## Left to the builder
 
 Table and endpoint names, collector module layout, exact label lookup, order of work.

@@ -123,10 +123,14 @@ function trafficBranch(node, data, head) {
   const busy = node.leaves.filter((leaf) => leaf.ok == null || loadOf(leaf));
   const idle = node.leaves.filter((leaf) => !busy.includes(leaf));
   const inside = node.inside;
-  const note = !inside ? (node.kind === 'provider' ? 'Connected directly' : '')
+  const reading = !inside ? (node.kind === 'provider' ? 'Connected directly' : '')
     : inside.lastOk == null ? 'What is inside could not be read yet'
       : inside.stale ? 'Inside last read at ' + recentTime(inside.lastOk, data.now)
         : inside.since ? 'Inside known since ' + recentTime(inside.since, data.now) : '';
+  // Requests missing from the Zerouter log show up here; 2% allows for rows still being written.
+  const counted = node.leaves.reduce((total, leaf) => total + (leaf.ok || 0), 0);
+  const more = node.ok != null && counted > node.ok * 1.02 && counted - node.ok >= 20;
+  const note = [reading, more ? 'Counted ' + fmtCount(counted) + ' successes itself' : '', node.unreached ? fmtCount(node.unreached) + ' failed before reaching an account' : ''].filter(Boolean).join('<br>');
   return '<div class="branch"><div>' + trafficNode(node, note) + '</div>' + (node.leaves.length ? '<div class="leaves">' +
     (head ? '<div class="leaf-head"><span>Account or provider</span><span>Status</span><span>Success</span><span>Failed</span><span>Tokens in (cached)</span></div>' : '') +
     busy.map((leaf) => trafficLeaf(leaf, TRAFFIC_ROUTERS.includes(node.id))).join('') +
@@ -137,7 +141,7 @@ function trafficBranch(node, data, head) {
 function trafficMap(data) {
   const [root, ...branches] = data.nodes;
   const first = branches.find((node) => node.leaves.length);
-  return '<section class="panel"><div class="panel-head"><div><h2>Traffic map</h2><p>Line width follows request count. Select a node to see it over time.</p></div>' +
+  return '<section class="panel"><div class="panel-head"><div><h2>Traffic map</h2><p>Line width follows request count. Select a node to see it over time. Rows inside a router are its own counts, so they can differ from what Zerouter logged.</p></div>' +
     '<div class="legend">' + trafficBadge('ok', 'Stable, under 1% failed') + trafficBadge('warn', 'Watch, 1 to 5%') + trafficBadge('bad', 'Failing, 5% or more') + '</div></div>' +
     '<div class="map" id="traffic-map"><svg class="wires" id="traffic-wires" aria-hidden="true"></svg><div>' +
     trafficNode(root, data.unreached ? fmtCount(data.unreached) + ' failed before reaching a tool' : '') +

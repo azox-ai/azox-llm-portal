@@ -69,6 +69,24 @@ test('one Portal account in two routers is one row, and so is one provider reach
   assert.deepEqual(anthropic, [{ name: 'Anthropic API', ok: 4, failed: 0, tokensIn: 6, via: ['9Router', 'direct'] }]);
 });
 
+test('router failures without an account are one number, not removed accounts or providers', async () => {
+  const db = openDatabase(':memory:');
+  seed(db, 'litellm', [row({ node: 'any-omniroute', ok: 30, failed: 5 })]);
+  const { routerReader } = await import('../src/services/traffic/routers.js');
+  const bucket = (values) => ({ t: Math.floor((NOW - 60) / 60) * 60, connectionId: null, provider: 'x', model: 'm', ok: 0, failed: 0, ...values });
+  await runTrafficTick(db, [{ key: 'omniroute', ...routerReader({ key: 'omniroute', baseUrl: 'http://o', token: 't', fetchImpl: async (url) => Response.json({
+    accounts: [{ id: 'a', provider: 'claude', authType: 'oauth', active: true }], failuresSince: null,
+    buckets: new URL(url).searchParams.get('step') !== '60' ? [] : [bucket({ connectionId: 'a', ok: 20 }), bucket({ provider: 'combo-one', failed: 4 }), bucket({ provider: 'combo-two', failed: 3 }),
+      bucket({ provider: 'keyless', ok: 6 }), bucket({ provider: 'keyless', model: 'n', failed: 2 }),
+      bucket({ t: Math.floor((NOW - 7200) / 60) * 60, provider: 'was-fine', ok: 9 }), bucket({ provider: 'was-fine', failed: 1 })] }) }) }], NOW);
+  const result = view(db);
+  const omniroute = node(result, 'omniroute');
+  assert.equal(omniroute.unreached, 7);
+  assert.deepEqual(omniroute.leaves.map((leaf) => [leaf.name, leaf.ok, leaf.failed, leaf.active, leaf.listed]),
+    [['Claude a', 20, 0, true, true], ['keyless', 6, 2, true, true], ['was-fine', 0, 1, true, true]], 'a provider that needs no account stays visible when it breaks');
+  assert.deepEqual(result.providers.map((item) => item.name), ['Claude', 'keyless', 'was-fine']);
+});
+
 test('failures that were not recorded are unknown, not zero', async () => {
   const db = openDatabase(':memory:');
   seed(db, 'litellm', [row({ ok: 30 })]);

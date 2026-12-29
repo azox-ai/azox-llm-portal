@@ -1,5 +1,19 @@
 # Changelog
 
+## Chưa phát hành
+
+### Tính năng
+
+- Trang `Traffic` (chỉ admin): sơ đồ Zerouter, các tool phía sau và từng tài khoản/provider, kèm số request thành công, thất bại và token; xem theo 1/3/8/24h và 3/7/30d; tải theo provider và theo tài khoản.
+- Portal đọc số liệu mỗi phút từ LiteLLM, 9Router, OmniRoute, GPUStack và vLLM vào SQLite. Nguồn nào không cấu hình thì bỏ qua; nguồn đọc lỗi hiện giờ đọc gần nhất, không hiện số 0.
+- Tài khoản mới hoặc provider nối thẳng vào Zerouter tự xuất hiện, không cần sửa code.
+
+### Kiểm chứng và triển khai
+
+- Cấu hình mới trong `.env.example`: `TRAFFIC_LITELLM_URL`, `TRAFFIC_GPUSTACK_LOG_DIR`, `TRAFFIC_VLLM_URLS`, `TRAFFIC_NAMES`. Bảng SQLite mới được tạo khi khởi động.
+- Cần role chỉ đọc trên một số cột của log LiteLLM, mount chỉ đọc thư mục access log GPUStack, và bản 9Router/OmniRoute có endpoint `/api/internal/portal/traffic`.
+- Log LiteLLM thiếu các request chat chậm đi qua bản OmniRoute chưa sửa ID keepalive; kỳ có chứa thời gian đó sẽ hiện ít thành công hơn thực tế.
+
 ## v1.3.12 — 2026-11-04
 
 ### Đóng gói và runtime

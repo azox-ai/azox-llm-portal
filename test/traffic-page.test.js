@@ -66,6 +66,33 @@ test('unknown is shown as no data, never as zero', () => {
   assert.match(show(openDatabase(':memory:')), /No traffic source has been read yet/);
 });
 
+test('a router says how many requests failed before reaching an account', async () => {
+  const db = openDatabase(':memory:');
+  addRows(db, 'litellm', [row({ node: 'any-omniroute', ok: 30 })], { lastOk: NOW });
+  await runTrafficTick(db, [{ key: 'omniroute', read: async ({ step }) => ({
+    rows: step === 60 ? [row({ node: 'omniroute', leaf: 'a', ok: 30 }), row({ node: 'omniroute', leaf: 'provider:combo-one', failed: 1234 })] : [],
+    accounts: [{ id: 'a', provider: 'claude', providerName: 'Claude', label: 'Claude a', authType: 'oauth', active: true, portalId: null, listed: true },
+      { id: 'provider:combo-one', provider: 'combo-one', providerName: 'combo-one', label: 'combo-one', authType: null, active: false, portalId: null, listed: false }] }) }], NOW);
+  const html = show(db);
+  assert.match(html, /1,234 failed before reaching an account/);
+  assert.match(html, /Rows inside a router are its own counts/);
+  assert.doesNotMatch(html, /combo-one|removed/);
+});
+
+test('a node says so when it counted more successes than Zerouter logged', async () => {
+  const at = async (inner) => {
+    const db = openDatabase(':memory:');
+    addRows(db, 'litellm', [row({ node: 'any-omniroute', ok: 1000 })], { lastOk: NOW });
+    await runTrafficTick(db, [{ key: 'omniroute', read: async ({ step }) => ({
+      rows: step === 60 ? [row({ node: 'omniroute', leaf: 'a', ok: inner })] : [],
+      accounts: [{ id: 'a', provider: 'claude', providerName: 'Claude', label: 'Claude a', authType: 'oauth', active: true, portalId: null }] }) }], NOW);
+    return show(db);
+  };
+  assert.match(await at(1500), /Counted 1,500 successes itself/);
+  assert.doesNotMatch(await at(1010), /successes itself/);
+  assert.doesNotMatch(await at(600), /successes itself/);
+});
+
 test('a success rate is never rounded up to 100%', () => {
   const { fmtSuccess } = page();
   assert.equal(fmtSuccess({ ok: 99_999, failed: 1 }), '99.9%');

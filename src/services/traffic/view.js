@@ -119,6 +119,12 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   const accountKey = (item) => (item.portal_id === null ? `${item.source}/${item.id}` : `portal-${item.portal_id}`);
   const accountOf = new Map(accountRows.filter((item) => item.portal_id !== null || item.auth_type === 'oauth')
     .map((item) => [`${item.source}/${item.id}`, accountKey(item)]));
+  // Without an account a router names what was asked for: a provider that needs
+  // none, or a route whose accounts were never reached. Only the first ever succeeds.
+  const keyless = new Set(db.prepare(`
+    SELECT DISTINCT source || '/' || leaf AS id FROM traffic_buckets WHERE leaf LIKE 'provider:%' AND ok > 0
+  `).all().map((item) => item.id));
+  const unreachedIn = new Map();
   const vllmFirst = sources.get('vllm')?.first ?? Infinity;
 
   const rows = db.prepare(`
@@ -140,6 +146,10 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         gpuShare.add(row.leaf, row, bar);
       } else {
         const id = `${key}/${row.leaf}`;
+        if (row.leaf.startsWith('provider:') && !keyless.has(id)) {
+          unreachedIn.set(key, (unreachedIn.get(key) || 0) + row.failed);
+          continue;
+        }
         leaves.add(id, row, bar);
         models.add(JSON.stringify([id, row.model]), row, bar);
         if (accountOf.has(id)) accountTotals.add(accountOf.get(id), row, bar);
@@ -162,10 +172,11 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
       return accountRows.filter((item) => item.source === id)
         .map((item) => ({
           id: `${id}/${item.id}`, name: accountName(item), provider: item.provider_name || providerName(item.provider),
-          active: Boolean(item.active), listed: Boolean(item.listed),
+          active: Boolean(item.active) || keyless.has(`${id}/${item.id}`),
+          listed: Boolean(item.listed) || keyless.has(`${id}/${item.id}`),
           ...measure(leaves.get(`${id}/${item.id}`), sources.get(id)),
         }))
-        .filter((leaf) => leaf.listed || leaf.ok || leaf.failed);
+        .filter((leaf) => (leaf.listed && !keyless.has(leaf.id)) || leaf.ok || leaf.failed);
     }
     if (id === 'gpustack') {
       return [...leaves.items].filter(([key]) => key.startsWith('gpustack/')).map(([key, item]) => {
@@ -195,6 +206,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
     return {
       ...top(node.id, node.name, node.kind),
       leaves: leavesOf(node.id).sort(byTraffic),
+      unreached: unreachedIn.get(node.id) || 0,
       inside: inside ? { lastOk: inside.lastOk, stale: inside.stale, since: inside.first > from ? inside.first : null } : null,
     };
   });
