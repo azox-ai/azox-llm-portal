@@ -50,6 +50,7 @@ export function routerReader({ key, baseUrl, token, fetchImpl = fetch }) {
           tokensOut: Number(bucket.tokensOut) || 0,
           cached: Number(bucket.cached) || 0,
           cacheWrite: Number.isFinite(bucket.cacheWrite) ? bucket.cacheWrite : null,
+        reasoning: Number.isFinite(bucket.reasoning) ? bucket.reasoning : null,
           durationMs: Number(bucket.durationMs) || 0,
         };
       });

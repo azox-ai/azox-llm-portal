@@ -81,9 +81,11 @@ export function migrate(db) {
     addColumn(db, 'model_catalog', 'status', "TEXT NOT NULL DEFAULT 'inactive' CHECK (status IN ('active', 'inactive'))");
   }
 
-  if (tableExists(db, 'traffic_buckets') && !columnNames(db, 'traffic_buckets').includes('cache_write')) {
-    addColumn(db, 'traffic_buckets', 'cache_write', 'INTEGER');
-    // Routers can still tell the cache writes of past requests.
+  const newTokens = tableExists(db, 'traffic_buckets')
+    ? ['cache_write', 'reasoning'].filter((name) => !columnNames(db, 'traffic_buckets').includes(name)) : [];
+  if (newTokens.length) {
+    for (const name of newTokens) addColumn(db, 'traffic_buckets', name, 'INTEGER');
+    // Routers can still tell these for past requests.
     db.exec("UPDATE traffic_sources SET data = json_set(data, '$.readAll', 1) WHERE source IN ('ninerouter', 'omniroute')");
   }
 

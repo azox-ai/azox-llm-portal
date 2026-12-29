@@ -23,19 +23,21 @@ function transaction(db, work) {
 function insertRows(db, source, step, rows) {
   const insert = db.prepare(`
     INSERT INTO traffic_buckets
-      (source, step, t, node, leaf, model, ok, failed, tokens_in, tokens_out, cached, duration_ms, cache_write)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (source, step, t, node, leaf, model, ok, failed, tokens_in, tokens_out, cached, duration_ms, cache_write, reasoning)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT DO UPDATE SET
       ok = ok + excluded.ok, failed = failed + excluded.failed,
       tokens_in = tokens_in + excluded.tokens_in, tokens_out = tokens_out + excluded.tokens_out,
       cached = cached + excluded.cached, duration_ms = duration_ms + excluded.duration_ms,
-      cache_write = cache_write + excluded.cache_write
+      cache_write = cache_write + excluded.cache_write,
+      reasoning = COALESCE(reasoning + excluded.reasoning, reasoning, excluded.reasoning)
   `);
   const count = (value) => Math.max(0, Math.round(Number(value) || 0));
   for (const row of rows) {
     insert.run(source, step, floorTo(row.t, step), row.node, row.leaf || '', row.model || '(unknown)',
       count(row.ok), count(row.failed), count(row.tokensIn), count(row.tokensOut),
-      count(row.cached), count(row.durationMs), row.cacheWrite == null ? null : count(row.cacheWrite));
+      count(row.cached), count(row.durationMs), row.cacheWrite == null ? null : count(row.cacheWrite),
+      row.reasoning == null ? null : count(row.reasoning));
   }
 }
 
@@ -67,10 +69,10 @@ export function replaceRange(db, source, { from, to, step }, rows) {
       .run(source, hour, to);
     db.prepare(`
       INSERT INTO traffic_buckets
-        (source, step, t, node, leaf, model, ok, failed, tokens_in, tokens_out, cached, duration_ms, cache_write)
+        (source, step, t, node, leaf, model, ok, failed, tokens_in, tokens_out, cached, duration_ms, cache_write, reasoning)
       SELECT source, 3600, t / 3600 * 3600 AS hour, node, leaf, model, SUM(ok), SUM(failed),
         SUM(tokens_in), SUM(tokens_out), SUM(cached), SUM(duration_ms),
-        CASE WHEN COUNT(cache_write) = COUNT(*) THEN SUM(cache_write) END
+        CASE WHEN COUNT(cache_write) = COUNT(*) THEN SUM(cache_write) END, SUM(reasoning)
       FROM traffic_buckets WHERE source = ? AND step = 60 AND t >= ? AND t < ?
       GROUP BY hour, node, leaf, model
     `).run(source, hour, to);

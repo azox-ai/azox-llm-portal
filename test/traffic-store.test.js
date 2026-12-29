@@ -117,10 +117,20 @@ test('cache writes add up in a minute and an hour, and one row without them make
   assert.deepEqual([sums(60), sums(HOUR)], [[7, null], [null]]);
 });
 
-test('an existing database gets the cache write column, and routers are read again in full once', async () => {
+test('reasoning adds up what was reported, and stays unknown when nothing was', () => {
+  const db = openDatabase(':memory:');
+  const hour = floor(NOW, HOUR);
+  const sums = (step) => db.prepare('SELECT reasoning AS r FROM traffic_buckets WHERE step = ? ORDER BY t').all(step).map((item) => item.r);
+  replaceRange(db, 'r', { from: hour, to: hour + HOUR, step: 60 }, [row(hour), row(hour, { reasoning: 3 }), row(hour), row(hour + 60)]);
+  assert.deepEqual([sums(60), sums(HOUR)], [[3, null], [3]]);
+  replaceRange(db, 'r', { from: hour, to: hour + HOUR, step: 60 }, [row(hour), row(hour)]);
+  assert.deepEqual([sums(60), sums(HOUR)], [[null], [null]]);
+});
+
+test('an existing database gets the token columns it lacks, and routers are read again in full once', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'traffic-')), 'portal.sqlite');
   let db = openDatabase(path);
-  db.exec('ALTER TABLE traffic_buckets DROP COLUMN cache_write');
+  db.exec('ALTER TABLE traffic_buckets DROP COLUMN cache_write; ALTER TABLE traffic_buckets DROP COLUMN reasoning');
   db.prepare("INSERT INTO traffic_buckets (source, step, t, node, leaf, model, ok) VALUES ('ninerouter', 60, ?, 'ninerouter', 'a', 'm', 1)").run(floor(NOW - 60, 60));
   for (const key of ['ninerouter', 'litellm']) setState(db, key, { lastOk: NOW - 60, data: { failuresSince: 5 } });
   db.close();

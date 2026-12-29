@@ -273,11 +273,11 @@ function trafficQuota(account, name) {
   return '<span class="q"><i><u class="' + (value < 20 ? 'l' : value < 50 ? 'm' : '') + '" style="width:' + value + '%"></u></i>' + value + '%</span>';
 }
 
-const TRAFFIC_TOKEN_HEAD = ['Token In', 'Token Out', 'Cache Read', 'Cache Write', 'Total', 'Cache Rate'].map((name) => '<th class="r">' + name + '</th>').join('');
+const TRAFFIC_TOKEN_HEAD = ['Token In', 'Token Out', 'Cache Read', 'Cache Write', 'Uncached In', 'Reasoning', 'Total', 'Cache Rate'].map((name) => '<th class="r">' + name + '</th>').join('');
 function trafficTokens(item) {
   const total = item.tokensIn == null ? null : item.tokensIn + item.tokensOut;
   const rate = item.tokensIn && item.cached != null ? fmtShare(item.cached / item.tokensIn) : noData;
-  return [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite].map((value) => '<td class="r">' + fmtTokens(value) + '</td>').join('') +
+  return [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite, item.uncached, item.reasoning].map((value) => '<td class="r">' + fmtTokens(value) + '</td>').join('') +
     '<td class="r"><b>' + fmtTokens(total) + '</b></td><td class="r"><b>' + rate + '</b></td>';
 }
 
@@ -289,7 +289,7 @@ function trafficLoad(data) {
     (item.active ? 'on' : 'off') + ', through ' + esc(item.via.join(' and ')) + '</span></td><td class="r">' + fmtCount(loadOf(item)) + '</td><td class="r">' + fmtCount(item.peak) + '</td>' +
     trafficTokens(item) + '<td class="r">' + trafficQuota(item, 'session') + '</td><td class="r">' + trafficQuota(item, 'weekly') + '</td></tr>').join('');
   const panel = (title, text, head, rows, empty) => '<section class="panel"><div class="panel-head"><div><h2>' + title + '</h2><p>' + text + ', last ' + data.period +
-    '. Token In includes Cache Read and Cache Write. Total = Token In + Token Out. Cache Rate = Cache Read / Token In.</p></div></div>' +
+    '. Token In = Cache Read + Cache Write + Uncached In. Total = Token In + Token Out. Cache Rate = Cache Read / Token In. Reasoning is part of Token Out and counts only what was reported, so the real number can be higher.</p></div></div>' +
     (rows ? '<div class="table-wrap"><table class="t load"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="empty">' + empty + '</div>') + '</section>';
   return panel('Load by provider', 'All tools combined', '<th>Provider</th><th class="barcell">Requests</th><th class="r"></th>' + TRAFFIC_TOKEN_HEAD, providers, 'No traffic in this period.') +
     panel('Load by account', 'All routers combined', '<th>Account</th><th class="r">Requests</th><th class="r">Peak / ' + data.peakUnit + '</th>' + TRAFFIC_TOKEN_HEAD +

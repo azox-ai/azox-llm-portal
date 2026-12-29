@@ -44,7 +44,7 @@ function readSources(db, now) {
 
 // Cache counts are shown only when nearly all input tokens came with one.
 const CACHE_COVERAGE = 0.95;
-const noTokens = () => ({ tokensIn: 0, tokensOut: 0, cached: 0, cacheWrite: 0, cachedOf: 0, cacheWriteOf: 0 });
+const noTokens = () => ({ tokensIn: 0, tokensOut: 0, cached: 0, cacheWrite: 0, cachedOf: 0, cacheWriteOf: 0, reasoning: null });
 
 function addTokens(total, item) {
   total.tokensIn += item.tokensIn;
@@ -57,17 +57,22 @@ function addTokens(total, item) {
     total.cacheWrite += item.cacheWrite;
     total.cacheWriteOf += item.cacheWriteOf ?? item.tokensIn;
   }
+  if (item.reasoning !== null) total.reasoning = (total.reasoning || 0) + item.reasoning;
 }
 
 /** What was reported about tokens: null where it was not, never zero. */
 function tokensOf(item) {
   const reported = !item.ok || item.tokensIn > 0;
   const covered = (part) => reported && part >= item.tokensIn * CACHE_COVERAGE;
+  const cached = covered(item.cachedOf) ? item.cached : null;
+  const cacheWrite = covered(item.cacheWriteOf) ? item.cacheWrite : null;
   return {
     tokensIn: reported ? item.tokensIn : null,
     tokensOut: reported ? item.tokensOut : null,
-    cached: covered(item.cachedOf) ? item.cached : null,
-    cacheWrite: covered(item.cacheWriteOf) ? item.cacheWrite : null,
+    cached, cacheWrite,
+    uncached: cached === null || cacheWrite === null ? null : Math.max(0, item.tokensIn - cached - cacheWrite),
+    // Often reported for only some of the requests, so the real number can be higher.
+    reasoning: item.reasoning,
   };
 }
 
@@ -128,7 +133,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
       ok: known ? item.ok : null,
       failed: known ? item.failed : null,
       failedSince: known ? since : null,
-      ...(known ? tokensOf(item) : { tokensIn: null, tokensOut: null, cached: null, cacheWrite: null }),
+      ...(known ? tokensOf(item) : { tokensIn: null, tokensOut: null, cached: null, cacheWrite: null, uncached: null, reasoning: null }),
       state: known ? stateOf(item.ratedOk, item.ratedFailed) : 'unknown',
       series: { ok: mask(item.okBars), failed: mask(item.failedBars, since || 0) },
     };
@@ -167,7 +172,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
 
   const rows = db.prepare(`
     SELECT source, t, node, leaf, model, ok, failed, tokens_in AS tokensIn, tokens_out AS tokensOut,
-      cached, cache_write AS cacheWrite, duration_ms AS durationMs
+      cached, cache_write AS cacheWrite, reasoning, duration_ms AS durationMs
     FROM traffic_buckets WHERE source = ? AND step = ? AND t >= ?
   `);
   for (const [key, { failuresSince }] of sources) {
@@ -195,7 +200,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         models.add(JSON.stringify([id, row.model]), row, bar, rated);
         if (accountOf.has(id)) accountTotals.add(accountOf.get(id), row, bar);
         if (key === 'gpustack' && row.t >= vllmFirst) {
-          const minus = { t: row.t, cached: null, cacheWrite: null };
+          const minus = { t: row.t, cached: null, cacheWrite: null, reasoning: null };
           for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'durationMs']) minus[field] = -row[field];
           gpuShare.add(row.leaf, minus, bar);
         }

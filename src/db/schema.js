@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS traffic_buckets (
   cached INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER NOT NULL DEFAULT 0,
   cache_write INTEGER, -- null: not reported
+  reasoning INTEGER, -- the part that was reported, null: none
   PRIMARY KEY (source, step, t, node, leaf, model)
 ) STRICT, WITHOUT ROWID;
 

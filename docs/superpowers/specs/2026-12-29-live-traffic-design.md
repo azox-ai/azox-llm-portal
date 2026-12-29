@@ -78,7 +78,7 @@ Rules:
 
 Storage in the Portal SQLite: one table of buckets keyed by time, node and model, with success, failure,
 tokens in, tokens out, cache read, cache write and total duration. Cache write is null when the source did not
-report it. Adding that column makes both routers be read again in full once. One-minute buckets for 48 hours, hourly buckets
+report it. Reasoning is the sum of what was reported, null when nothing was. Adding these columns makes both routers be read again in full once. One-minute buckets for 48 hours, hourly buckets
 for 31 days. Each run re-reads the last 30 minutes and replaces those buckets, because a request is written
 when it ends, not when it starts, and the longest one in a week took 15 min 08 s. First run backfills what each source still has.
 
@@ -88,9 +88,11 @@ If a source cannot be read, the others continue. Its node shows the time of the 
 
 - Seven period cards with success rate and state; models above 5% failures; map; detail of the selected node;
   load by provider; below it, load by account with quota from the existing quota service.
-- Both load tables: Token In, Token Out, Cache Read, Cache Write, Total, Cache Rate. Token In already includes
+- Both load tables: Token In, Token Out, Cache Read, Cache Write, Uncached In, Reasoning, Total, Cache Rate. Token In already includes
   cache read and cache write in both routers, so Total = In + Out and Cache Rate = Cache Read / Token In.
   A cache number is shown only when at least 95% of the input tokens came with one; otherwise `no data`.
+  Uncached In = Token In - Cache Read - Cache Write, shown only when both are. Reasoning is part of Token Out.
+  9Router records it only for streamed Responses calls and never for Claude, so it can be too low; the page says so.
 - State: stable under 1% failed, watch from 1% to 5%, failing from 5%. Under 20 requests: low traffic.
 - "Failing now": at least 3 failures and 5% failed in the last 30 minutes.
 - Drawn with the existing vanilla JavaScript and SVG. No chart library, no CSP change. Refreshes every minute.

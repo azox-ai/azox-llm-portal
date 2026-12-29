@@ -64,9 +64,9 @@ test('one Portal account in two routers is one row, and so is one provider reach
   await seedRouter(db, 'omniroute', [row({ leaf: 'b', ok: 20, failed: 1, tokensIn: 20 })], [account('b', 'claude', { providerName: 'Claude', portalId: 2 })]);
   const result = view(db);
   assert.equal(result.accounts.length, 1, 'an API key is not an account');
-  assert.deepEqual({ ...result.accounts[0] }, { id: 'portal-2', portalId: 2, name: 'Claude portal-2', provider: 'Claude', active: true, ok: 30, failed: 1, tokensIn: 30, tokensOut: 0, cached: 0, cacheWrite: null, peak: 31, via: ['9Router', 'OmniRoute'] });
+  assert.deepEqual({ ...result.accounts[0] }, { id: 'portal-2', portalId: 2, name: 'Claude portal-2', provider: 'Claude', active: true, ok: 30, failed: 1, tokensIn: 30, tokensOut: 0, cached: 0, cacheWrite: null, uncached: null, reasoning: null, peak: 31, via: ['9Router', 'OmniRoute'] });
   const anthropic = result.providers.filter((item) => item.name === 'Anthropic API');
-  assert.deepEqual(anthropic, [{ name: 'Anthropic API', ok: 4, failed: 0, tokensIn: 6, tokensOut: 0, cached: null, cacheWrite: null, via: ['9Router', 'direct'] }]);
+  assert.deepEqual(anthropic, [{ name: 'Anthropic API', ok: 4, failed: 0, tokensIn: 6, tokensOut: 0, cached: null, cacheWrite: null, uncached: null, reasoning: null, via: ['9Router', 'direct'] }]);
 });
 
 test('router failures without an account are one number, not removed accounts or providers', async () => {
@@ -164,15 +164,15 @@ test('cache counts are summed, and unknown when a real part of the input came wi
   const db = openDatabase(':memory:');
   seed(db, 'litellm', [row({ node: 'api.anthropic.com', ok: 1, tokensIn: 20 })]);
   await seedRouter(db, 'omniroute', [
-    row({ leaf: 'a', ok: 2, tokensIn: 1000, tokensOut: 50, cached: 600, cacheWrite: 100 }),
+    row({ leaf: 'a', ok: 2, tokensIn: 1000, tokensOut: 50, cached: 600, cacheWrite: 100, reasoning: 30 }),
     row({ leaf: 'a', model: 'n', ok: 1, tokensIn: 10, cached: 5, cacheWrite: null }),
     row({ leaf: 'k', ok: 1, tokensIn: 500, cached: 0, cacheWrite: null }),
     row({ leaf: 'n', ok: 1, tokensIn: 500, tokensOut: 7, cached: 400, cacheWrite: 0 }),
   ], [account('a', 'claude'), account('k', 'other'), account('n', 'anthropic', { providerName: 'Anthropic API', authType: 'apikey' })]);
   const result = view(db);
-  const pick = (item) => [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite];
-  assert.deepEqual(result.accounts.map(pick), [[1010, 50, 605, 100], [500, 0, 0, null]]);
-  assert.deepEqual(pick(result.providers.find((item) => item.name === 'Anthropic API')), [520, 7, 400, 0], '4% without counts is close enough');
+  const pick = (item) => [item.tokensIn, item.tokensOut, item.cached, item.cacheWrite, item.uncached, item.reasoning];
+  assert.deepEqual(result.accounts.map(pick), [[1010, 50, 605, 100, 305, 30], [500, 0, 0, null, null, null]]);
+  assert.deepEqual(pick(result.providers.find((item) => item.name === 'Anthropic API')), [520, 7, 400, 0, 120, null], '4% without counts is close enough');
   assert.equal(node(result, 'any-omniroute'), undefined);
   assert.equal(node(result, 'root').cached, null, 'LiteLLM does not tell');
 });
