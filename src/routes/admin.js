@@ -9,7 +9,7 @@ import {
   MIN_SESSION_QUOTA_THRESHOLD, MAX_SESSION_QUOTA_THRESHOLD,
 } from '../services/settings.js';
 
-function requireAdmin(request, reply) {
+export function requireAdmin(request, reply) {
   if (!request.user) { reply.code(401).send({ error: 'Not authenticated' }); return false; }
   if (request.user.role !== 'admin') { reply.code(403).send({ error: 'Admin role required' }); return false; }
   return true;

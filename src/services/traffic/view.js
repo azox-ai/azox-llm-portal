@@ -1,0 +1,289 @@
+import { describeHost, NO_NODE, providerName } from './names.js';
+import { DAY, floorTo, getState, HOUR } from './store.js';
+
+// period: [length, bar width]
+const PERIODS = {
+  '1h': [HOUR, 300], '3h': [3 * HOUR, 300], '8h': [8 * HOUR, 900], '24h': [DAY, 1800],
+  '3d': [3 * DAY, 2 * HOUR], '7d': [7 * DAY, 4 * HOUR], '30d': [30 * DAY, DAY],
+};
+const TOOL_ORDER = ['ninerouter', 'omniroute', 'gpustack', 'localai'];
+const ROUTERS = ['ninerouter', 'omniroute'];
+// Tools shown before their first request, once their source is set up.
+const SOURCE_TOOL = { ninerouter: 'ninerouter', omniroute: 'omniroute', gpustack: 'gpustack', vllm: 'localai' };
+const STALE_AFTER = 5 * 60;
+const LIVE_WINDOW = 30 * 60;
+
+export const isPeriod = (value) => Object.hasOwn(PERIODS, value);
+
+export function stateOf(ok, failed) {
+  if (ok === null || failed === null) return 'unknown';
+  const total = ok + failed;
+  if (total < 20) return 'low';
+  if (failed / total >= 0.05) return 'bad';
+  return failed / total >= 0.01 ? 'warn' : 'ok';
+}
+
+// Up to 24h is read from minute buckets, longer periods from hour buckets.
+function rangeOf(period, now) {
+  const [length] = PERIODS[period];
+  const source = length > DAY ? HOUR : 60;
+  return { source, from: floorTo(now - length, source) };
+}
+
+function readSources(db, now) {
+  const first = db.prepare('SELECT MIN(t) AS t FROM traffic_buckets WHERE source = ? AND step = 3600');
+  return new Map(['litellm', ...Object.keys(SOURCE_TOOL)].flatMap((key) => {
+    const state = getState(db, key);
+    if (!state) return [];
+    return [[key, {
+      key, lastOk: state.lastOk, stale: !state.lastOk || state.lastOk < now - STALE_AFTER,
+      first: first.get(key).t, failuresSince: state.data.failuresSince || null,
+    }]];
+  }));
+}
+
+/** Sums rows per key and per bar, and remembers the busiest minute or hour. */
+class Tally {
+  constructor(bars) { this.bars = bars; this.items = new Map(); }
+
+  empty() {
+    return { ok: 0, failed: 0, tokensIn: 0, tokensOut: 0, cached: 0, durationMs: 0, lastFailure: null, times: new Map(),
+      okBars: Array(this.bars).fill(0), failedBars: Array(this.bars).fill(0) };
+  }
+
+  add(key, row, bar) {
+    let item = this.items.get(key);
+    if (!item) {
+      item = this.empty();
+      this.items.set(key, item);
+    }
+    for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) item[field] += row[field];
+    item.okBars[bar] += row.ok;
+    item.failedBars[bar] += row.failed;
+    if (row.failed) item.lastFailure = Math.max(item.lastFailure || 0, row.t);
+    item.times.set(row.t, (item.times.get(row.t) || 0) + row.ok + row.failed);
+  }
+
+  get(key) {
+    return this.items.get(key) || this.empty();
+  }
+}
+
+export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), names = {}, tzOffsetMinutes = 0 }) {
+  const step = PERIODS[period][1];
+  const { from, source: resolution } = rangeOf(period, now);
+  const tz = tzOffsetMinutes * 60;
+  const start = floorTo(from + tz, step) - tz;
+  const bins = [];
+  for (let t = start; t <= now; t += step) bins.push(t);
+  const barOf = (t) => Math.min(bins.length - 1, Math.max(0, Math.floor((t - start) / step)));
+  const sources = readSources(db, now);
+
+  // What was measured: null where the source gave nothing, never zero.
+  const readable = (source) => Boolean(source?.lastOk && source.lastOk >= from);
+  const measure = (item, source) => {
+    const known = readable(source);
+    const mask = (values, since = 0) => values.map((value, index) => {
+      const begin = bins[index];
+      const covered = known && begin <= source.lastOk && begin + step > Math.max(source.first ?? 0, since);
+      return covered ? value : null;
+    });
+    const since = source?.failuresSince > from ? source.failuresSince : null;
+    return {
+      ok: known ? item.ok : null,
+      failed: known ? item.failed : null,
+      failedSince: known ? since : null,
+      tokensIn: !known || (item.ok && !item.tokensIn) ? null : item.tokensIn,
+      tokensOut: known ? item.tokensOut : null,
+      cached: known ? item.cached : null,
+      state: known && !since ? stateOf(item.ok, item.failed) : 'unknown',
+      series: { ok: mask(item.okBars), failed: mask(item.failedBars, since || 0) },
+    };
+  };
+
+  const tops = new Tally(bins.length);
+  const leaves = new Tally(bins.length);
+  const models = new Tally(bins.length);
+  const gpuShare = new Tally(bins.length);
+  const accountTotals = new Tally(bins.length);
+  const found = new Map();
+  const hosts = new Map();
+  const describe = (host) => {
+    if (!hosts.has(host)) hosts.set(host, describeHost(host, names));
+    return hosts.get(host);
+  };
+
+  const accountRows = db.prepare('SELECT * FROM traffic_accounts').all();
+  const accountName = (item) => (item.portal_id === null
+    ? item.label : `${item.provider_name || providerName(item.provider)} portal-${item.portal_id}`);
+  const accountKey = (item) => (item.portal_id === null ? `${item.source}/${item.id}` : `portal-${item.portal_id}`);
+  const accountOf = new Map(accountRows.filter((item) => item.portal_id !== null || item.auth_type === 'oauth')
+    .map((item) => [`${item.source}/${item.id}`, accountKey(item)]));
+  const vllmFirst = sources.get('vllm')?.first ?? Infinity;
+
+  const rows = db.prepare(`
+    SELECT source, t, node, leaf, model, ok, failed, tokens_in AS tokensIn, tokens_out AS tokensOut,
+      cached, duration_ms AS durationMs
+    FROM traffic_buckets WHERE source = ? AND step = ? AND t >= ?
+  `);
+  for (const key of sources.keys()) {
+    for (const row of rows.iterate(key, resolution, from)) {
+      const bar = barOf(row.t);
+      if (key === 'litellm') {
+        const node = describe(row.node);
+        found.set(node.id, node);
+        tops.add('root', row, bar);
+        tops.add(node.id, row, bar);
+        models.add(JSON.stringify(['root', row.model]), row, bar);
+        models.add(JSON.stringify([node.id, row.model]), row, bar);
+      } else if (key === 'vllm') {
+        gpuShare.add(row.leaf, row, bar);
+      } else {
+        const id = `${key}/${row.leaf}`;
+        leaves.add(id, row, bar);
+        models.add(JSON.stringify([id, row.model]), row, bar);
+        if (accountOf.has(id)) accountTotals.add(accountOf.get(id), row, bar);
+        if (key === 'gpustack' && row.t >= vllmFirst) {
+          const minus = { t: row.t };
+          for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) minus[field] = -row[field];
+          gpuShare.add(row.leaf, minus, bar);
+        }
+      }
+    }
+  }
+  const litellm = sources.get('litellm');
+  for (const [key, id] of Object.entries(SOURCE_TOOL)) {
+    if (sources.has(key) && !found.has(id)) found.set(id, describeHost(id, names));
+  }
+
+  const hostName = (host) => names[host] || host || 'unknown host';
+  function leavesOf(id) {
+    if (ROUTERS.includes(id)) {
+      return accountRows.filter((item) => item.source === id)
+        .map((item) => ({
+          id: `${id}/${item.id}`, name: accountName(item), provider: item.provider_name || providerName(item.provider),
+          active: Boolean(item.active), listed: Boolean(item.listed),
+          ...measure(leaves.get(`${id}/${item.id}`), sources.get(id)),
+        }))
+        .filter((leaf) => leaf.listed || leaf.ok || leaf.failed);
+    }
+    if (id === 'gpustack') {
+      return [...leaves.items].filter(([key]) => key.startsWith('gpustack/')).map(([key, item]) => {
+        const host = key.slice('gpustack/'.length);
+        return { id: key, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
+          ...measure(item, sources.get('gpustack')) };
+      });
+    }
+    // vLLM counts every caller, so without GPUStack's share LocalAI's is unknown.
+    if (id !== 'localai' || !readable(sources.get('vllm')) || (found.has('gpustack') && !readable(sources.get('gpustack')))) return [];
+    const positive = (value) => Math.max(0, value);
+    return [...gpuShare.items].map(([host, item]) => {
+      const share = { ...item, okBars: item.okBars.map(positive), failedBars: item.failedBars.map(positive) };
+      for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'cached', 'durationMs']) share[field] = positive(item[field]);
+      return { id: `localai/${host}`, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
+        ...measure(share, sources.get('vllm')) };
+    });
+  }
+
+  const LEAF_SOURCE = { ninerouter: 'ninerouter', omniroute: 'omniroute', gpustack: 'gpustack', localai: 'vllm' };
+  const byTraffic = (a, b) => (b.ok + b.failed) - (a.ok + a.failed);
+  const top = (id, name, kind) => ({
+    id, name, kind, lastOk: litellm?.lastOk ?? null, stale: litellm?.stale ?? true, ...measure(tops.get(id), litellm),
+  });
+  const branches = [...found.values()].filter((node) => node.id !== NO_NODE).map((node) => {
+    const inside = sources.get(LEAF_SOURCE[node.id]);
+    return {
+      ...top(node.id, node.name, node.kind),
+      leaves: leavesOf(node.id).sort(byTraffic),
+      inside: inside ? { lastOk: inside.lastOk, stale: inside.stale, since: inside.first > from ? inside.first : null } : null,
+    };
+  });
+  const rank = (node) => (TOOL_ORDER.indexOf(node.id) + 1 || TOOL_ORDER.length + 1);
+  branches.sort((a, b) => rank(a) - rank(b) || byTraffic(a, b));
+  const nameOf = Object.fromEntries(branches.map((node) => [node.id, node.name]));
+
+  const providers = new Map();
+  const addProvider = (name, via, item) => {
+    if (!item.ok && !item.failed) return;
+    const key = name.toLowerCase();
+    const total = providers.get(key) || { name, ok: 0, failed: 0, tokensIn: 0, via: new Set() };
+    providers.set(key, total);
+    total.ok += item.ok;
+    total.failed += item.failed;
+    total.tokensIn += item.tokensIn || 0;
+    total.via.add(via);
+  };
+  for (const node of branches) {
+    if (node.leaves.some((leaf) => leaf.ok || leaf.failed)) {
+      for (const leaf of node.leaves) addProvider(leaf.provider, node.name, leaf);
+    } else addProvider(node.name, node.kind === 'provider' ? 'direct' : node.name, node);
+  }
+
+  const accounts = new Map();
+  for (const item of accountRows) {
+    const id = accountOf.get(`${item.source}/${item.id}`);
+    if (!id) continue;
+    const total = accountTotals.get(id);
+    if (!item.listed && !total.ok && !total.failed) continue;
+    const known = accounts.get(id) || {
+      id, portalId: item.portal_id, name: accountName(item), active: false, ok: total.ok, failed: total.failed,
+      tokensIn: total.tokensIn, cached: total.cached, peak: Math.max(0, ...total.times.values()), via: [],
+    };
+    known.active ||= Boolean(item.active);
+    known.via.push(nameOf[item.source] || item.source);
+    accounts.set(id, known);
+  }
+
+  return {
+    configured: sources.size > 0,
+    period, now, from, step, bins,
+    periods: Object.keys(PERIODS).map((key) => {
+      const range = rangeOf(key, now);
+      const total = db.prepare(`
+        SELECT COALESCE(SUM(ok), 0) AS ok, COALESCE(SUM(failed), 0) AS failed
+        FROM traffic_buckets WHERE source = 'litellm' AND step = ? AND t >= ?
+      `).get(range.source, range.from);
+      const known = Boolean(litellm?.lastOk && litellm.lastOk >= range.from);
+      return { key, ok: known ? total.ok : null, failed: known ? total.failed : null, state: known ? stateOf(total.ok, total.failed) : 'unknown' };
+    }),
+    sources: [...sources.values()].map(({ key, lastOk, stale }) => ({ key, lastOk, stale })),
+    nodes: [top('root', 'Zerouter', 'root'), ...branches],
+    unreached: tops.get(NO_NODE).failed,
+    models: modelList(db, models, describe, now),
+    providers: [...providers.values()].sort(byTraffic).map((item) => ({ ...item, via: [...item.via] })),
+    accounts: [...accounts.values()].sort(byTraffic),
+    peakUnit: resolution === HOUR ? 'hour' : 'min',
+  };
+}
+
+function modelList(db, models, describe, now) {
+  // Recent minutes per model, to tell a problem that is still there from one that is over.
+  const history = new Map();
+  for (const row of db.prepare(`
+    SELECT t, node, model, SUM(ok) AS ok, SUM(failed) AS failed FROM traffic_buckets
+    WHERE source = 'litellm' AND step = 60 AND t >= ? GROUP BY node, model, t ORDER BY t
+  `).iterate(floorTo(now - 2 * DAY, 60))) {
+    const key = JSON.stringify([describe(row.node).id, row.model]);
+    if (!history.has(key)) history.set(key, []);
+    history.get(key).push(row);
+  }
+  return [...models.items].map(([key, item]) => {
+    const [node, model] = JSON.parse(key);
+    const minutes = history.get(key) || [];
+    const recent = { ok: 0, failed: 0 };
+    let since = null;
+    let broken = true;
+    for (const minute of minutes.toReversed()) {
+      if (minute.t >= now - LIVE_WINDOW) { recent.ok += minute.ok; recent.failed += minute.failed; }
+      if (!broken) continue;
+      if (minute.failed > minute.ok) since = minute.t;
+      else broken = false;
+    }
+    return {
+      node, model, ok: item.ok, failed: item.failed, state: stateOf(item.ok, item.failed),
+      avgMs: item.ok && item.durationMs ? Math.round(item.durationMs / item.ok) : null,
+      live: recent.failed >= 3 && recent.failed / (recent.ok + recent.failed) >= 0.05,
+      since, lastFailure: minutes.findLast((minute) => minute.failed)?.t ?? item.lastFailure,
+    };
+  }).sort((a, b) => (b.ok + b.failed) - (a.ok + a.failed));
+}
