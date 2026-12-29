@@ -93,6 +93,11 @@ If a source cannot be read, the others continue. Its node shows the time of the 
   A cache number is shown only when at least 95% of the input tokens came with one; otherwise `no data`.
   Uncached In = Token In - Cache Read - Cache Write, shown only when both are. Reasoning is part of Token Out.
   9Router records it only for streamed Responses calls and never for Claude, so it can be too low; the page says so.
+- The big nodes of the map show the same token fields. Requests come from the LiteLLM log; the tokens of 9Router and OmniRoute
+  are the ones the router counted itself, because the LiteLLM columns the Portal may read hold no cache or reasoning. Zerouter shows
+  the sum of its tools. A router that was not read in the period falls back to the LiteLLM input and output.
+- Load by account starts with the provider's mark and has a switch per Portal account, using the same endpoint as the Providers
+  page. An account that exists only in a router has no switch. If a router does not take the change, a message says so.
 - State: stable under 1% failed, watch from 1% to 5%, failing from 5%. Under 20 requests: low traffic.
 - "Failing now": at least 3 failures and 5% failed in the last 30 minutes.
 - Drawn with the existing vanilla JavaScript and SVG. No chart library, no CSP change. Refreshes every minute.

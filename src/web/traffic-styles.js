@@ -55,7 +55,11 @@ export const trafficStyles = `
 & table.t{font-size:12px}& table.t th{text-transform:none;letter-spacing:0;font-size:11px;color:var(--muted);padding:9px 12px}& table.t td{padding:9px 12px}
 & table.t .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}& table.t th:first-child,table.t td:first-child{padding-left:20px}& table.t th:last-child,table.t td:last-child{padding-right:20px}
 & table.t td code{font-size:11.5px;overflow-wrap:anywhere}
-& table.t.load{min-width:1100px}& table.t.load :is(th,td):not(:first-child,:last-child){padding-left:7px;padding-right:7px}& table.t.load :is(th,td):last-child{padding-left:7px}
+& table.t.load{min-width:1180px}& table.t.load :is(th,td):not(:first-child,:last-child){padding-left:7px;padding-right:7px}& table.t.load :is(th,td):last-child{padding-left:7px}
+.acct{display:flex;align-items:center;gap:10px}.acct b{overflow-wrap:anywhere}
+.mark{display:grid;place-items:center;flex:0 0 26px;height:26px;border-radius:7px;background:var(--surface-2);color:var(--text);font-size:12px;font-weight:700}
+.mark svg{width:16px;height:16px}.mark.claude{color:#d97757}.mark.codex{color:#10a37f}
+.model-switch{min-height:32px}
 .bar{height:8px;border-radius:0 4px 4px 0;background:var(--viz);min-width:2px}
 .barcell{width:18%}
 .q{display:flex;align-items:center;gap:7px;justify-content:flex-end}.q i{display:block;width:46px;height:5px;border-radius:5px;background:var(--surface-2);overflow:hidden}.q i u{display:block;height:100%;background:var(--success)}.q i u.m{background:var(--warning)}.q i u.l{background:var(--danger)}

@@ -29,6 +29,7 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 const THEME_KEY = 'portal-theme';
+const SIDEBAR_KEY = 'portal-sidebar';
 const AUDIT_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 const QUOTA_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const QUOTA_POST_RESET_DELAY_MS = 5 * 1000;
@@ -91,6 +92,29 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem(THEME_KEY, next); } catch { /* storage disabled: keep the in-memory theme */ }
   render();
+}
+
+const sidebarOpen = () => document.documentElement.dataset.sidebar === 'open';
+// Here the open sidebar covers the page instead of pushing it, and is not remembered.
+const sidebarCovers = () => window.innerWidth <= 860;
+
+function syncSidebarButton() {
+  const button = $('sidebar-toggle');
+  if (!button) return;
+  const label = sidebarOpen() ? 'Collapse menu' : 'Expand menu';
+  button.setAttribute('aria-expanded', String(sidebarOpen()));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function setSidebar(open) {
+  if (open) document.documentElement.dataset.sidebar = 'open';
+  else delete document.documentElement.dataset.sidebar;
+  if (!sidebarCovers()) {
+    try { localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'collapsed'); } catch { /* storage disabled: keep it for this page */ }
+  }
+  syncSidebarButton();
+  if (state.tab === 'traffic') drawTrafficWires();
 }
 
 function formatAuditTime(value) {
@@ -736,7 +760,7 @@ function render(extra) {
   ];
   $('nav').innerHTML = navItems.map(([tab, icon, label]) => '<a class="nav-item ' + (state.tab === tab ? 'active' : '') +
     '" ' + (state.tab === tab ? 'aria-current="page" ' : '') + 'href="' + pathForTab(tab) +
-    '" data-tab="' + tab + '"><span class="ico">' + icon + '</span>' + label + '</a>').join('');
+    '" title="' + label + '" data-tab="' + tab + '"><span class="ico">' + icon + '</span>' + label + '</a>').join('');
   const content = extra !== undefined
     ? extra
     : state.view === 'password'
@@ -773,6 +797,8 @@ function closeModal() {
 
 function bind() {
   if ($('theme-toggle')) $('theme-toggle').onclick = toggleTheme;
+  if ($('sidebar-toggle')) $('sidebar-toggle').onclick = () => setSidebar(!sidebarOpen());
+  syncSidebarButton();
   if ($('login-user-form')) $('login-user-form').onsubmit = (event) => { event.preventDefault(); submitLogin(); };
   if ($('login-new')) $('login-new').onclick = registerUser;
   if ($('btn-logout')) $('btn-logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
@@ -790,6 +816,7 @@ function bind() {
   document.querySelectorAll('[data-tab]').forEach((element) => { element.onclick = (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (sidebarOpen() && sidebarCovers()) setSidebar(false);
     void selectTab(element.dataset.tab);
   }; });
   document.querySelectorAll('[data-add]').forEach((element) => {

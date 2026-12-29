@@ -23,7 +23,7 @@ import { startQuotaAutomationScheduler } from './services/quota-automation.js';
 import { restoreFullAccountLabels } from './services/sync.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const THEME_BOOTSTRAP_HASH = "'sha256-nazoARPAa07X5Va4zwQ0fEvL8yyU99JAa/DSXxMpIz0='";
+const THEME_BOOTSTRAP_HASH = "'sha256-4PgDsRfVPecxXhjGJZlX0yaij7ONdom/zafHN+dS3T4='";
 
 export async function buildApp(options = {}) {
   const config = options.config || loadConfig();
