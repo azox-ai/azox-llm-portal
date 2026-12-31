@@ -151,6 +151,49 @@ test('LocalAI per host is the vLLM total minus GPUStack', () => {
   assert.deepEqual(result.providers.map((item) => [item.name, item.ok]), [['Self-hosted gpu-a', 60], ['Self-hosted 10.0.0.8', 30]]);
 });
 
+test('a LocalAI model that no vLLM counter covers is drawn at the workstation it is set to', () => {
+  const db = openDatabase(':memory:');
+  const local = (leaf, values) => row({ node: 'localai', leaf, model: `group-${leaf}`, ...values });
+  seed(db, 'litellm', [
+    local('bge', { ok: 25 }), local('ocr', { ok: 4, tokensIn: 40, durationMs: 8000 }), local('muse', { ok: 9, failed: 1, tokensIn: 90 }),
+    local('muse', { ok: 1, model: 'other-group', tokensIn: 10 }), local('flux', { ok: 6, failed: 2 }), local('new', { ok: 3, tokensIn: 5 }),
+    row({ node: '10.0.0.4', ok: 7, tokensIn: 70 }), row({ node: '10.9.9.9', ok: 2 }),
+  ]);
+  // GPUStack also runs a model the counters do not cover: that one is not subtracted.
+  seed(db, 'gpustack', [row({ node: 'gpustack', leaf: '10.0.0.9', model: 'bge', ok: 5 }), row({ node: 'gpustack', leaf: '10.0.0.9', model: 'ocr', ok: 20 })]);
+  seed(db, 'vllm', [row({ node: 'vllm', leaf: '10.0.0.9', model: 'bge', ok: 30, tokensIn: 300 })]);
+  const options = {
+    names: { '10.0.0.9': 'gpu-a', '10.0.0.4': 'gpu-b', '10.0.0.5': 'gpu-c' },
+    localaiModels: { ocr: '10.0.0.9', muse: '10.0.0.4', flux: '10.0.0.5' },
+  };
+  const result = view(db, options);
+  assert.deepEqual(node(result, 'localai').leaves.map((leaf) => [leaf.id, leaf.name, leaf.ok, leaf.failed, leaf.tokensIn]), [
+    ['localai/10.0.0.9', 'gpu-a', 29, 0, 340], ['localai/10.0.0.4', 'gpu-b', 10, 1, 100],
+    ['localai/10.0.0.5', 'gpu-c', 6, 2, null], ['localai/', 'unknown host', 3, 0, 5],
+  ]);
+  const modelsAt = (id) => result.models.filter((item) => item.node === id).map((item) => [item.model, item.ok, item.failed, item.avgMs]);
+  assert.deepEqual(modelsAt('localai/10.0.0.9'), [['bge', 25, 0, null], ['ocr', 4, 0, 2000]]);
+  assert.deepEqual(modelsAt('localai/10.0.0.4'), [['muse', 10, 1, null]]);
+  assert.deepEqual(modelsAt('localai/'), [['new', 3, 0, null]], 'a model without a workstation is never hidden');
+  assert.equal(node(result, '10.0.0.4').name, 'gpu-b');
+  const load = Object.fromEntries(result.providers.map((item) => [item.name, [item.ok, item.via]]));
+  assert.deepEqual(load['Self-hosted gpu-b'], [17, ['LocalAI', 'direct']], 'one row for a workstation, however it is reached');
+  assert.deepEqual(load['10.9.9.9'], [2, ['direct']]);
+  assert.equal(node(result, 'localai').leaves.find((leaf) => leaf.name === 'gpu-c').series.ok.reduce((a, b) => a + (b || 0), 0), 6);
+});
+
+test('LocalAI models keep their workstation when the vLLM counters cannot be read', () => {
+  const db = openDatabase(':memory:');
+  seed(db, 'litellm', [row({ node: 'localai', leaf: 'muse', ok: 5 }), row({ node: 'localai', leaf: 'bge', ok: 8 })]);
+  seed(db, 'vllm', [row({ t: NOW - 9000, node: 'vllm', leaf: '10.0.0.9', model: 'bge', ok: 30 })], { lastOk: NOW - 8000, error: 'down' });
+  const leaves = (values) => node(view(db, { localaiModels: { muse: '10.0.0.4' }, ...values }), 'localai').leaves.map((leaf) => [leaf.name, leaf.ok]);
+  assert.deepEqual(leaves(), [['unknown host', 8], ['10.0.0.4', 5]]);
+  seed(db, 'vllm', [row({ node: 'vllm', leaf: '10.0.0.9', model: 'bge', ok: 12 })]);
+  assert.deepEqual(leaves(), [['10.0.0.9', 12], ['10.0.0.4', 5]]);
+  seed(db, 'litellm', [row({ node: 'gpustack', ok: 4 })]);
+  assert.deepEqual(leaves(), [['unknown host', 8], ['10.0.0.4', 5]], 'the counters include GPUStack calls that nothing tells apart');
+});
+
 test('a failing model says since when, and stops being live once it recovers', () => {
   const db = openDatabase(':memory:');
   seed(db, 'litellm', [

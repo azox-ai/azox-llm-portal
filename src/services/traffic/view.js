@@ -107,12 +107,23 @@ class Tally {
     item.times.set(row.t, (item.times.get(row.t) || 0) + row.ok + row.failed);
   }
 
+  /** Adds a whole item of another tally, as rows with a negative count may have left it. */
+  merge(key, item) {
+    const total = this.items.get(key) || this.empty();
+    this.items.set(key, total);
+    const positive = (value) => Math.max(0, value);
+    for (const field of ['ok', 'failed', 'ratedOk', 'ratedFailed', 'durationMs']) total[field] += positive(item[field]);
+    addTokens(total, { ...item, tokensIn: positive(item.tokensIn), tokensOut: positive(item.tokensOut) });
+    for (const field of ['okBars', 'failedBars']) item[field].forEach((value, bar) => { total[field][bar] += positive(value); });
+    total.lastFailure = Math.max(total.lastFailure || 0, item.lastFailure || 0) || null;
+  }
+
   get(key) {
     return this.items.get(key) || this.empty();
   }
 }
 
-export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), names = {}, tzOffsetMinutes = 0 }) {
+export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), names = {}, localaiModels = {}, tzOffsetMinutes = 0 }) {
   const step = PERIODS[period][1];
   const { from, to, source: resolution } = rangeOf(period, now);
   const tz = tzOffsetMinutes * 60;
@@ -147,6 +158,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   const routed = new Tally(bins.length);
   const leaves = new Tally(bins.length);
   const models = new Tally(bins.length);
+  // Per host and model: what vLLM served minus what came through GPUStack.
   const gpuShare = new Tally(bins.length);
   const accountTotals = new Tally(bins.length);
   const found = new Map();
@@ -174,6 +186,13 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   `).all().map((item) => item.id));
   const unreachedIn = new Map();
   const vllmFirst = sources.get('vllm')?.first ?? Infinity;
+  // vLLM counts every caller, so without GPUStack's share LocalAI's is unknown.
+  const usesGpustack = sources.has('gpustack') || db.prepare(`
+    SELECT DISTINCT node FROM traffic_buckets WHERE source = 'litellm' AND step = ? AND t >= ? AND t < ?
+  `).all(resolution, from, to).some((item) => describe(item.node).id === 'gpustack');
+  const sharesKnown = readable(sources.get('vllm')) && (!usesGpustack || readable(sources.get('gpustack')));
+  const counted = new Set(db.prepare("SELECT DISTINCT model FROM traffic_buckets WHERE source = 'vllm'").all().map((item) => item.model));
+  const hasShare = (model) => sharesKnown && counted.has(model);
 
   const rows = db.prepare(`
     SELECT source, t, node, leaf, model, ok, failed, tokens_in AS tokensIn, tokens_out AS tokensOut,
@@ -192,8 +211,15 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         tops.add(node.id, row, bar);
         models.add(JSON.stringify(['root', row.model]), row, bar);
         models.add(JSON.stringify([node.id, row.model]), row, bar);
+        const model = row.leaf || row.model;
+        if (node.id === 'localai' && !hasShare(model)) {
+          // A model without a workstation in the settings still shows, under an unknown host.
+          const id = `localai/${Object.hasOwn(localaiModels, model) ? localaiModels[model] : ''}`;
+          leaves.add(id, row, bar);
+          models.add(JSON.stringify([id, model]), row, bar);
+        }
       } else if (key === 'vllm') {
-        gpuShare.add(row.leaf, row, bar);
+        if (sharesKnown) gpuShare.add(JSON.stringify([row.leaf, row.model]), row, bar);
       } else {
         const id = `${key}/${row.leaf}`;
         if (ROUTERS.includes(key)) routed.add(key, row, bar);
@@ -205,13 +231,21 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         leaves.add(id, row, bar, rated);
         models.add(JSON.stringify([id, row.model]), row, bar, rated);
         if (accountOf.has(id)) accountTotals.add(accountOf.get(id), row, bar);
-        if (key === 'gpustack' && row.t >= vllmFirst) {
+        if (key === 'gpustack' && row.t >= vllmFirst && hasShare(row.model)) {
           const minus = { t: row.t, cached: null, cacheWrite: null, reasoning: null };
           for (const field of ['ok', 'failed', 'tokensIn', 'tokensOut', 'durationMs']) minus[field] = -row[field];
-          gpuShare.add(row.leaf, minus, bar);
+          gpuShare.add(JSON.stringify([row.leaf, row.model]), minus, bar);
         }
       }
     }
+  }
+  const shareHosts = new Set();
+  for (const [key, item] of gpuShare.items) {
+    const [host, model] = JSON.parse(key);
+    const id = `localai/${host}`;
+    shareHosts.add(id);
+    leaves.merge(id, item);
+    models.merge(JSON.stringify([id, model]), item);
   }
   const litellm = sources.get('litellm');
   for (const [key, id] of Object.entries(SOURCE_TOOL)) {
@@ -230,21 +264,12 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
         }))
         .filter((leaf) => (leaf.listed && !keyless.has(leaf.id)) || leaf.ok || leaf.failed);
     }
-    if (id === 'gpustack') {
-      return [...leaves.items].filter(([key]) => key.startsWith('gpustack/')).map(([key, item]) => {
-        const host = key.slice('gpustack/'.length);
-        return { id: key, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
-          ...measure(item, sources.get('gpustack')) };
-      });
-    }
-    // vLLM counts every caller, so without GPUStack's share LocalAI's is unknown.
-    if (id !== 'localai' || !readable(sources.get('vllm')) || (found.has('gpustack') && !readable(sources.get('gpustack')))) return [];
-    const positive = (value) => Math.max(0, value);
-    return [...gpuShare.items].map(([host, item]) => {
-      const share = { ...item, okBars: item.okBars.map(positive), failedBars: item.failedBars.map(positive) };
-      for (const field of ['ok', 'failed', 'ratedOk', 'ratedFailed', 'tokensIn', 'tokensOut', 'durationMs']) share[field] = positive(item[field]);
-      return { id: `localai/${host}`, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
-        ...measure(share, sources.get('vllm')) };
+    if (!['gpustack', 'localai'].includes(id)) return [];
+    return [...leaves.items].filter(([key]) => key.startsWith(`${id}/`)).map(([key, item]) => {
+      const host = key.slice(id.length + 1);
+      const source = id === 'gpustack' ? 'gpustack' : shareHosts.has(key) ? 'vllm' : 'litellm';
+      return { id: key, name: hostName(host), provider: `Self-hosted ${hostName(host)}`, active: true, listed: true,
+        ...measure(item, sources.get(source)) };
     });
   }
 
@@ -272,6 +297,7 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   branches.sort((a, b) => rank(a) - rank(b) || byTraffic(a, b));
   const nameOf = Object.fromEntries(branches.map((node) => [node.id, node.name]));
 
+  const workstations = new Set(Object.values(localaiModels));
   const providers = new Map();
   const addProvider = (name, via, item) => {
     if (!item.ok && !item.failed) return;
@@ -286,7 +312,9 @@ export function buildTraffic(db, { period, now = Math.floor(Date.now() / 1000), 
   for (const node of branches) {
     if (node.leaves.some((leaf) => leaf.ok || leaf.failed)) {
       for (const leaf of node.leaves) addProvider(leaf.provider, node.name, leaf);
-    } else addProvider(node.name, node.kind === 'provider' ? 'direct' : node.name, node);
+    } else {
+      addProvider(workstations.has(node.id) ? `Self-hosted ${node.name}` : node.name, node.kind === 'provider' ? 'direct' : node.name, node);
+    }
   }
 
   const accounts = new Map();

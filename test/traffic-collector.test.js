@@ -62,6 +62,33 @@ test('a source that reads by position commits rows and position together', async
   assert.deepEqual(getState(db, 'gpustack').data, { offset: 2 });
 });
 
+test('a source whose rows gained a detail is read again in full once', async () => {
+  const db = openDatabase(':memory:');
+  let reads = 0;
+  let broken = true;
+  const read = async () => {
+    reads += 1;
+    if (broken && reads === 3) throw new Error('down');
+    return { rows: [] };
+  };
+  await runTrafficTick(db, [{ key: 'litellm', read: async () => ({ rows: [] }) }], NOW);
+  const source = { key: 'litellm', version: 2, read };
+  await runTrafficTick(db, [source], NOW + 60);
+  broken = false;
+  reads = 0;
+  await runTrafficTick(db, [source], NOW + 120);
+  assert.ok(reads > 30, 'a full read that broke off starts again');
+  reads = 0;
+  await runTrafficTick(db, [source], NOW + 180);
+  assert.equal(reads, 1);
+});
+
+test('workstations of LocalAI models come from the settings', (t) => {
+  process.env.TRAFFIC_LOCALAI_MODELS = 'muse-1.5=10.0.0.4, flux.2 = 10.0.0.5,broken';
+  t.after(() => { delete process.env.TRAFFIC_LOCALAI_MODELS; });
+  assert.deepEqual(loadConfig().traffic.localaiModels, { 'muse-1.5': '10.0.0.4', 'flux.2': '10.0.0.5' });
+});
+
 test('only configured sources are built', () => {
   const empty = loadConfig({ routers: { ninerouter: {}, omniroute: {} }, traffic: { litellmUrl: '', gpustackLogDir: '', vllmUrls: [], names: {} } });
   assert.deepEqual(buildSources(empty).sources, []);

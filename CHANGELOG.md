@@ -12,13 +12,15 @@
 - `Load by account` có logo Claude/Codex/Grok ở đầu dòng và nút bật/tắt từng tài khoản như trang `Providers`. Tài khoản chỉ có trong router (ví dụ Grok) không có nút.
 - Sidebar trái thu gọn/mở rộng được, mặc định thu gọn; trình duyệt nhớ lựa chọn. Trên màn hình nhỏ, sidebar mở đè lên nội dung và tự đóng khi chọn trang.
 - Số request lỗi của từng tài khoản 9Router hiện thành số, kèm mốc bắt đầu đếm; trạng thái chỉ tính từ mốc đó.
+- Nhánh LocalAI hiện đủ workstation: model không có số đếm vLLM được gán máy theo `TRAFFIC_LOCALAI_MODELS`; model chưa khai báo hiện dưới `unknown host` thay vì bị ẩn. Chọn một workstation để xem model chạy trên đó. Workstation gọi thẳng và gọi qua LocalAI được cộng chung một dòng trong `Load by provider`.
 - Tài khoản mới hoặc provider nối thẳng vào Zerouter tự xuất hiện, không cần sửa code.
 
 ### Kiểm chứng và triển khai
 
-- Cấu hình mới trong `.env.example`: `TRAFFIC_LITELLM_URL`, `TRAFFIC_GPUSTACK_LOG_DIR`, `TRAFFIC_VLLM_URLS`, `TRAFFIC_NAMES`. Bảng SQLite mới được tạo khi khởi động.
+- Cấu hình mới trong `.env.example`: `TRAFFIC_LITELLM_URL`, `TRAFFIC_GPUSTACK_LOG_DIR`, `TRAFFIC_VLLM_URLS`, `TRAFFIC_NAMES`, `TRAFFIC_LOCALAI_MODELS`. Bảng SQLite mới được tạo khi khởi động.
 - Cần role chỉ đọc trên một số cột của log LiteLLM, mount chỉ đọc thư mục access log GPUStack, và bản 9Router/OmniRoute có endpoint `/api/internal/portal/traffic`.
 - Bảng `traffic_buckets` thêm cột `cache_write` và `reasoning`; lần chạy đầu Portal đọc lại toàn bộ lịch sử 9Router và OmniRoute. Nâng hai router lên bản có `cacheWrite` và `reasoning` trước Portal, nếu không lịch sử hai cột này sẽ trống.
+- Lần chạy đầu Portal đọc lại 31 ngày log LiteLLM một lần để biết model nào của LocalAI đã được gọi; không đổi cấu trúc bảng.
 - Quay về bản Portal trước cần bỏ hai cột này trước: `ALTER TABLE traffic_buckets DROP COLUMN cache_write; ALTER TABLE traffic_buckets DROP COLUMN reasoning`.
 - Log LiteLLM thiếu các request chat chậm đi qua bản OmniRoute chưa sửa ID keepalive; kỳ có chứa thời gian đó sẽ hiện ít thành công hơn thực tế.
 
