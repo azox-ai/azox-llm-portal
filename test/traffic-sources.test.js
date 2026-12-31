@@ -45,6 +45,7 @@ test('LiteLLM reader asks for safe columns only and separates success from failu
     asked = { text, params };
     return [
       { t: '1800000000', api_base: 'http://any-9router:20128/v1', provider: 'openai', model: 'm', ok: true, n: '7', tokens_in: '100', tokens_out: '20', ms: '900' },
+      { t: '1800000000', api_base: 'http://localai:8080/v1', provider: 'openai', model: 'group', upstream: 'real', ok: true, n: '1', tokens_in: '1', tokens_out: '1', ms: '1' },
       { t: '1800000000', api_base: '', provider: 'openai', model: 'm', ok: false, n: '2', tokens_in: '0', tokens_out: null, ms: '3' },
     ];
   });
@@ -52,8 +53,9 @@ test('LiteLLM reader asks for safe columns only and separates success from failu
   assert.deepEqual(asked.params, [1_800_000_000, 1_800_003_600, 60]);
   assert.doesNotMatch(asked.text, /messages|response|api_key|"user"|end_user|metadata|proxy_server_request|requester/);
   assert.deepEqual(rows[0], { t: 1_800_000_000, node: 'any-9router', leaf: '', model: 'm', ok: 7, failed: 0, tokensIn: 100, tokensOut: 20, cached: 0, durationMs: 900 });
-  assert.equal(rows[1].node, 'none');
-  assert.deepEqual([rows[1].ok, rows[1].failed, rows[1].tokensOut], [0, 2, 0]);
+  assert.deepEqual([rows[1].node, rows[1].leaf, rows[1].model], ['localai', 'real', 'group'], 'the model name LocalAI was asked for');
+  assert.equal(rows[2].node, 'none');
+  assert.deepEqual([rows[2].ok, rows[2].failed, rows[2].tokensOut], [0, 2, 0]);
 });
 
 test('router reader sends the token, maps buckets and hides e-mails', async () => {

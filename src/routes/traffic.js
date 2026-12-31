@@ -11,6 +11,7 @@ export default async function trafficRoutes(app, { db, config }) {
       return reply.code(400).send({ error: 'Invalid period or time zone' });
     }
     reply.header('cache-control', 'no-store');
-    return buildTraffic(db, { period, tzOffsetMinutes, names: config.traffic.names });
+    const { names, localaiModels } = config.traffic;
+    return buildTraffic(db, { period, tzOffsetMinutes, names, localaiModels });
   });
 }

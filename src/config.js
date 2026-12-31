@@ -18,6 +18,12 @@ function list(name) {
   return (process.env[name] || '').split(',').map((item) => item.trim()).filter(Boolean);
 }
 
+// name=value, name=value
+function pairs(name) {
+  return Object.fromEntries(list(name).map((item) => item.split('=').map((part) => part.trim()))
+    .filter(([key, value]) => key && value));
+}
+
 export function loadConfig(overrides = {}) {
   const production = process.env.NODE_ENV === 'production';
   // Whether browsers reach the portal over TLS. This is NOT the same question
@@ -102,8 +108,8 @@ export function loadConfig(overrides = {}) {
       litellmUrl: process.env.TRAFFIC_LITELLM_URL || '',
       gpustackLogDir: process.env.TRAFFIC_GPUSTACK_LOG_DIR || '',
       vllmUrls: list('TRAFFIC_VLLM_URLS'),
-      names: Object.fromEntries(list('TRAFFIC_NAMES').map((item) => item.split('=').map((part) => part.trim()))
-        .filter(([host, name]) => host && name)),
+      names: pairs('TRAFFIC_NAMES'),
+      localaiModels: pairs('TRAFFIC_LOCALAI_MODELS'),
     },
     ...overrides,
   };

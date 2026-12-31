@@ -37,13 +37,15 @@ async function readSource(db, source, now) {
     return;
   }
   let data = state?.data || {};
-  for (const range of readPlan(state, now)) {
+  // Rows saved by an older version lack a detail, so everything is read once more.
+  const outdated = source.version !== undefined && data.version !== source.version;
+  for (const range of readPlan(outdated ? null : state, now)) {
     const result = await source.read(range);
     replaceRange(db, source.key, range, result.rows);
     if (result.accounts) saveAccounts(db, source.key, result.accounts);
     if (result.data) data = result.data;
   }
-  setState(db, source.key, { lastOk: now, error: null, data: { ...data, readAll: undefined } });
+  setState(db, source.key, { lastOk: now, error: null, data: { ...data, version: source.version, readAll: undefined } });
 }
 
 export async function runTrafficTick(db, sources, now = Math.floor(Date.now() / 1000), logger = null) {
